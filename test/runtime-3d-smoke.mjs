@@ -33,6 +33,30 @@ assert.ok(keeperZ < gateZ, 'Keeper must be staged beyond the north gate');
 assert.match(game, /PlaneGeometry\(90,108/, 'ground mesh must physically cover the expanded boss arena');
 assert.match(game, /tempV\.z=clamp\(tempV\.z,ARENA\.minZ\+2,ARENA\.maxZ-2\)/, 'aiming must cover the authoritative arena');
 assert.match(game, /player\.position\.z=clamp\([^;]+ARENA\.minZ\+4/, 'player must be able to enter the boss arena');
+const aimMatch = game.match(/const AIM_RANGE = (\d+(?:\.\d+)?)/);
+assert.ok(aimMatch && Number(aimMatch[1]) >= 30, 'free aim should have useful courtyard-scale range');
+assert.match(game, /addScaledVector\(forward,14\+distance\*\.75\)/, 'follow camera must look well ahead of the player');
+assert.match(game, /along<AIM_RANGE/, 'air bending must act across the full aiming range');
+const pressureMatch = game.match(/const PRESSURE_FLOW = \{ intake:new THREE\.Vector3\(([-\d.]+),([-\d.]+),([-\d.]+)\), pullRadius:([-\d.]+), captureRadius:([-\d.]+), pull:([-\d.]+), captureRate:([-\d.]+), lifeMin:([-\d.]+), lifeMax:([-\d.]+) \}/);
+assert.ok(pressureMatch, 'north-gate pressure flow must have explicit tuning');
+const [, intakeX, intakeY, intakeZ, pullRadius, captureRadius, pull, captureRate, lifeMin, lifeMax] = pressureMatch.map(Number);
+const farBoilerDistance = Math.hypot(21 - intakeX, .2 - intakeY, -5 - intakeZ);
+assert.ok(pullRadius > farBoilerDistance, 'pressure current must reach the entire boiler spawn area');
+let steamPos = { x: 21, y: .2, z: -5 };
+let steamVel = { x: (intakeX-steamPos.x)/farBoilerDistance*4.4, y: 1, z: (intakeZ-steamPos.z)/farBoilerDistance*4.4 };
+let reachedIntake = false;
+for (let i=0; i<lifeMin*60; i++) {
+  const dt=1/60,dx=intakeX-steamPos.x,dy=intakeY-steamPos.y,dz=intakeZ-steamPos.z,dist=Math.hypot(dx,dy,dz);
+  if (dist<captureRadius) { reachedIntake=true; break; }
+  const impulse=pull*dt/dist;
+  steamVel.x=(steamVel.x+dx*impulse)*Math.pow(.94,dt);steamVel.y=(steamVel.y+.5*dt+dy*impulse)*Math.pow(.94,dt);steamVel.z=(steamVel.z+dz*impulse)*Math.pow(.94,dt);
+  steamPos.x+=steamVel.x*dt;steamPos.y+=steamVel.y*dt;steamPos.z+=steamVel.z*dt;
+}
+assert.ok(reachedIntake, 'worst-case furnace steam must physically enter the pressure intake before expiring');
+assert.ok(captureRadius >= 6 && captureRate > 0, 'pressure intake must be forgiving and productive');
+assert.ok(lifeMin >= 6 && lifeMax > lifeMin, 'steam must survive the trip from furnace to gate');
+assert.ok(.5 * pull * lifeMin * lifeMin > farBoilerDistance, 'pressure pull must cover the worst-case trip before steam expires');
+assert.match(game, /PRESSURE_FLOW\.captureRate/, 'captured steam must advance gate pressure');
 assert.match(game, /function updateShrines/, 'physical elemental shrine progression must update');
 assert.match(game, /state\.keeperPhase===2/, 'Keeper must have a second combat phase');
 assert.match(game, /function launchShockwave/, 'Tempest phase must add a radial attack');

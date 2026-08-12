@@ -21,6 +21,8 @@
     earth: { color: 0xd2a861, name: 'EARTH', hint: 'GIVE FORCE A BODY' }
   };
   const ARENA = { minX:-44, maxX:44, minZ:-54, maxZ:36, gateZ:-29.7, keeperZ:-43 };
+  const AIM_RANGE = 38;
+  const PRESSURE_FLOW = { intake:new THREE.Vector3(0,2,-24), pullRadius:40, captureRadius:7, pull:8, captureRate:1.65, lifeMin:7, lifeMax:10 };
   const SHRINE_DEFS = [
     {key:'water',name:'Deepwell',color:0x55d9ff,pos:new THREE.Vector3(-33,0,20),gift:'Water slowly restores your body'},
     {key:'fire',name:'Emberheart',color:0xff6a3d,pos:new THREE.Vector3(33,0,18),gift:'Fire reactions strike harder'},
@@ -302,9 +304,14 @@
   function selectElement(name){if(!ELEMENTS[name])return;state.selected=name;$$('.element').forEach(b=>b.classList.toggle('active',b.dataset.element===name));UI.castName.textContent=ELEMENTS[name].name;UI.castHint.textContent=ELEMENTS[name].hint;UI.reticle.style.color=`#${ELEMENTS[name].color.toString(16).padStart(6,'0')}`;player?.userData.crystal?.material.color.setHex(ELEMENTS[name].color);player?.userData.crystal?.material.emissive.setHex(ELEMENTS[name].color);audio.tick(name);}
 
   function aimPoint(){
-    const dir=new THREE.Vector3(0,0,-1).applyEuler(camera.rotation);const origin=camera.position;const t=(.12-origin.y)/dir.y;
-    if(t>0){tempV.copy(origin).addScaledVector(dir,t);tempV.x=clamp(tempV.x,ARENA.minX+2,ARENA.maxX-2);tempV.z=clamp(tempV.z,ARENA.minZ+2,ARENA.maxZ-2);return tempV;}
-    return tempV.copy(player.position).add(new THREE.Vector3(Math.sin(input.yaw)*-12,0,Math.cos(input.yaw)*-12));
+    const dir=tempV2.set(0,0,-1).applyQuaternion(camera.quaternion),origin=camera.position,t=(.12-origin.y)/dir.y;
+    if(t>0)tempV.copy(origin).addScaledVector(dir,t);
+    else tempV.copy(player.position).addScaledVector(dir.setY(0).normalize(),AIM_RANGE);
+    tempV.y=.12;
+    const reach=tempV2.copy(tempV).sub(player.position).setY(0);
+    if(reach.lengthSq()>AIM_RANGE*AIM_RANGE)tempV.copy(player.position).addScaledVector(reach.normalize(),AIM_RANGE).setY(.12);
+    tempV.x=clamp(tempV.x,ARENA.minX+2,ARENA.maxX-2);tempV.z=clamp(tempV.z,ARENA.minZ+2,ARENA.maxZ-2);
+    return tempV;
   }
   function handPos(out=new THREE.Vector3()){return out.copy(player.position).add(new THREE.Vector3(.75,2.8,0).applyAxisAngle(new THREE.Vector3(0,1,0),player.rotation.y));}
 
@@ -326,7 +333,7 @@
   }
 
   function applyAirForce(origin,target,power){
-    const dir=target.clone().sub(origin).normalize();for(const field of [world.water,world.fire,world.steam,world.smoke])for(const p of field.items)if(p.alive){const to=p.p.clone().sub(origin),along=to.dot(dir);if(along>0&&along<18&&to.clone().addScaledVector(dir,-along).length()<4.5){p.v.addScaledVector(dir,power*24);p.v.y+=power*2;}}
+    const dir=target.clone().sub(origin).normalize();for(const field of [world.water,world.fire,world.steam,world.smoke])for(const p of field.items)if(p.alive){const to=p.p.clone().sub(origin),along=to.dot(dir);if(along>0&&along<AIM_RANGE&&to.clone().addScaledVector(dir,-along).length()<5.5){p.v.addScaledVector(dir,power*28);p.v.y+=power*2;}}
     if(state.keeperAwake&&dist2(target,keeper.position)<5){state.keeperStagger=Math.max(state.keeperStagger,.35);damageKeeper(power*1.8,'air');}
   }
 
@@ -357,7 +364,8 @@
   function lerpAngle(a,b,t){let d=(b-a+Math.PI)%(Math.PI*2)-Math.PI;return a+d*clamp(t,0,1);}
 
   function updateCamera(dt){
-    const distance=input.distance,inputPitch=input.pitch;const offset=new THREE.Vector3(Math.sin(input.yaw)*distance,5.5+distance*.08-inputPitch*5.5,Math.cos(input.yaw)*distance);const right=new THREE.Vector3(Math.cos(input.yaw),0,-Math.sin(input.yaw));const desired=player.position.clone().add(offset).addScaledVector(right,input.shoulder*1.15);const shake=camera.userData.shake||0;if(shake>0){desired.x+=rand(-shake,shake);desired.y+=rand(-shake,shake);camera.userData.shake=Math.max(0,shake-dt*2.3);}camera.position.lerp(desired,1-Math.pow(.001,dt));const look=player.position.clone().add(new THREE.Vector3(0,2.05,0)).addScaledVector(right,input.shoulder*.42);look.add(new THREE.Vector3(-Math.sin(input.yaw)*-inputPitch*5,inputPitch*4,-Math.cos(input.yaw)*-inputPitch*5));camera.lookAt(look);
+    const distance=input.distance,inputPitch=input.pitch,forward=new THREE.Vector3(-Math.sin(input.yaw),0,-Math.cos(input.yaw)),right=new THREE.Vector3(-forward.z,0,forward.x);const offset=forward.clone().multiplyScalar(-distance).setY(5.5+distance*.08-inputPitch*3.2);const desired=player.position.clone().add(offset).addScaledVector(right,input.shoulder*1.15);const shake=camera.userData.shake||0;if(shake>0){desired.x+=rand(-shake,shake);desired.y+=rand(-shake,shake);camera.userData.shake=Math.max(0,shake-dt*2.3);}camera.position.lerp(desired,1-Math.pow(.001,dt));
+    const look=player.position.clone().add(new THREE.Vector3(0,2.05+inputPitch*9,0)).addScaledVector(forward,14+distance*.75).addScaledVector(right,input.shoulder*.42);camera.lookAt(look);
   }
   function updateFreeCamera(dt){
     camera.rotation.order='YXZ';camera.rotation.set(input.pitch,input.yaw,0);const forward=new THREE.Vector3(0,0,-1).applyEuler(camera.rotation),right=new THREE.Vector3(1,0,0).applyEuler(camera.rotation),move=new THREE.Vector3();
@@ -366,7 +374,7 @@
   }
 
   function updateParticles(dt){
-    const wheelPos=new THREE.Vector3(-20,3,-8),furnacePos=new THREE.Vector3(20,2.4,-5.2),gatePos=new THREE.Vector3(0,2,-24);
+    const wheelPos=new THREE.Vector3(-20,3,-8),furnacePos=new THREE.Vector3(20,2.4,-5.2),gatePos=PRESSURE_FLOW.intake;
     world.water.update(dt,(p,d)=>{
       p.v.y-=9.5*d;p.v.x+=Math.sin(p.seed+p.age*3)*.3*d;p.p.addScaledVector(p.v,d);
       if(p.p.y<.12){if(p.v.y<-6&&Math.random()<.07)impactBurst(p.p,0x55d9ff,.35);p.p.y=.12;p.v.y=Math.abs(p.v.y)*.22;p.v.x*=.94;p.v.z*=.94;p.life-=d*.5;}
@@ -383,12 +391,12 @@
       return p.p.y<14;
     });
     world.smoke.update(dt,(p,d)=>{p.v.y+=.38*d;p.v.x+=Math.sin(p.seed+p.age)*.18*d;p.v.multiplyScalar(Math.pow(.82,d));p.p.addScaledVector(p.v,d);return p.p.y<18;});
-    world.steam.update(dt,(p,d)=>{p.v.y+=1.15*d;p.v.x+=Math.sin(p.seed+p.age*2)*.9*d;p.v.z+=Math.cos(p.seed+p.age*1.7)*.5*d;p.v.multiplyScalar(Math.pow(.9,d));p.p.addScaledVector(p.v,d);if(p.p.distanceToSquared(gatePos)<28){state.pressure=clamp(state.pressure+d*1.42,0,100);p.life-=d*.35;}return p.p.y<16;});
+    world.steam.update(dt,(p,d)=>{p.v.y+=.5*d;p.v.x+=Math.sin(p.seed+p.age*2)*.55*d;p.v.z+=Math.cos(p.seed+p.age*1.7)*.35*d;const dx=gatePos.x-p.p.x,dy=gatePos.y-p.p.y,dz=gatePos.z-p.p.z,distSq=dx*dx+dy*dy+dz*dz;if(state.objective>=2&&distSq<PRESSURE_FLOW.pullRadius*PRESSURE_FLOW.pullRadius&&distSq>.01){const pull=PRESSURE_FLOW.pull*d/Math.sqrt(distSq);p.v.x+=dx*pull;p.v.y+=dy*pull;p.v.z+=dz*pull;}p.v.multiplyScalar(Math.pow(.94,d));p.p.addScaledVector(p.v,d);if(distSq<PRESSURE_FLOW.captureRadius*PRESSURE_FLOW.captureRadius){state.pressure=clamp(state.pressure+d*PRESSURE_FLOW.captureRate,0,100);p.life-=d*2.2;}return p.p.y<16;});
     world.air.update(dt,(p,d)=>{p.v.multiplyScalar(Math.pow(.72,d));p.p.addScaledVector(p.v,d);p.p.y+=Math.sin(p.seed+p.age*16)*d*.7;return true;});
     world.sparks.update(dt,(p,d)=>{p.v.y-=5*d;p.p.addScaledVector(p.v,d);return p.p.y>0;});
     earthField.update(dt);
     // Hot furnace boils water routed through the nearby channel, producing a steady pressure source.
-    if(state.wheel>=100&&state.heat>35&&Math.random()<dt*(state.heat/7)){const p=new THREE.Vector3(rand(15,21),rand(.2,1),rand(-10,-5));spawnSteam(p,new THREE.Vector3(rand(-2,2),rand(2,5),rand(-4,-1)));}
+    if(state.wheel>=100&&state.heat>35&&Math.random()<dt*(state.heat/22)){const p=new THREE.Vector3(rand(15,21),rand(.2,1),rand(-10,-5)),flow=gatePos.clone().sub(p).normalize().multiplyScalar(rand(5.5,7.5));flow.y=rand(1.2,2.4);spawnSteam(p,flow);}
   }
   function updateShrines(dt){
     world.shrines.forEach(s=>{
@@ -400,14 +408,14 @@
     });
     if(state.masteryDone.water&&state.health<100)state.health=clamp(state.health+dt*.7,0,100);
   }
-  function spawnSteam(pos,vel){for(let i=0;i<3;i++)world.steam.spawn(pos,new THREE.Vector3(vel.x*.15+rand(-1,1),rand(1.8,4.2),vel.z*.15+rand(-1,1)),rand(2,4));}
+  function spawnSteam(pos,vel){for(let i=0;i<3;i++)world.steam.spawn(pos,new THREE.Vector3(vel.x*.8+rand(-.8,.8),vel.y*.45+rand(.5,1.5),vel.z*.8+rand(-.8,.8)),rand(PRESSURE_FLOW.lifeMin,PRESSURE_FLOW.lifeMax));}
 
   function updateMachines(dt){
     const wheelTarget=state.wheel>0?.65+state.wheel*.02:0;wheel.rotation.z-=dt*wheelTarget;
     state.heat=Math.max(0,state.heat-dt*(state.heat>=100?.05:.35));furnaceLight.intensity=lerp(furnaceLight.intensity,state.heat/100*5,dt*5);furnace.userData.mouth.material.emissiveIntensity=.4+state.heat/22;
     const pulse=.7+Math.sin(state.time*5)*.25;gateGlow.intensity=state.pressure/100*3*pulse;world.bowl.material.emissiveIntensity=.2+state.pressure/18;
     if(state.wheel>=100&&state.objective<1){state.objective=1;state.checkpoint.set(-20,0,-2);toast('The wheel turns. The old veins fill.');reaction('CURRENT RESTORED','The western mechanism wakes',1);audio.chord();save();}
-    if(state.heat>=99.5&&state.objective<2){state.objective=2;state.checkpoint.set(20,0,-2);toast('The furnace holds a white-hot heart.');reaction('FURNACE KINDLED','Water and flame may now become pressure',1);audio.chord();save();}
+    if(state.heat>=99.5&&state.objective<2){state.objective=2;state.checkpoint.set(20,0,-2);toast('Use AIR to drive pale steam into the cyan bowl beneath the north gate.');reaction('FURNACE KINDLED','Steam now follows the pressure current north',1);audio.chord();save();}
     if(state.pressure>=99.5&&state.gateOpen<.01){state.objective=3;toast('Pressure finds the lock. Something wakes beyond.');reaction('PRESSURE RELEASE','The north seal is opening',1);audio.chord();save();}
     if(state.objective>=3&&state.gateOpen<1){state.gateOpen=clamp(state.gateOpen+dt*.21,0,1);gate.position.y=easeInOut(state.gateOpen)*12;if(state.gateOpen>.58&&!state.keeperAwake)wakeKeeper();}
   }
@@ -449,7 +457,7 @@
 
   function updateHUD(){
     const vals=[state.wheel,state.heat,state.pressure,100-state.keeperHealth],ids=['water','fire','steam','keeper'];ids.forEach((id,i)=>{$(`#${id}-progress`).style.width=`${vals[i]}%`;const out=$(`#${id}-value`);out.textContent=id==='keeper'&&!state.keeperAwake?'LOCKED':`${Math.round(vals[i])}%`;const row=$(`.quest-row[data-quest=${id}]`);row.classList.toggle('active',i===state.objective);row.classList.toggle('done',vals[i]>=99.5);});
-    const objectives=['Wake the water wheel','Kindle the eastern furnace','Pressurize the north gate','Break the Keeper with compound reactions'];UI.objective.textContent=objectives[Math.min(3,state.objective)];
+    const objectives=['Wake the water wheel','Kindle the eastern furnace','Guide pale steam into the cyan pressure bowl','Break the Keeper with compound reactions'];UI.objective.textContent=objectives[Math.min(3,state.objective)];
     UI.health.style.width=`${state.health}%`;UI.healthValue.textContent=Math.ceil(state.health);UI.focus.style.width=`${state.energy/state.maxEnergy*100}%`;UI.focusValue.textContent=Math.ceil(state.energy);reactionLock=Math.max(0,reactionLock-.05);
     SHRINE_DEFS.forEach(def=>{const row=$(`[data-mastery=${def.key}]`),value=state.masteries[def.key];row.querySelector('i').style.width=`${value}%`;row.querySelector('output').textContent=`${Math.round(value)}%`;row.classList.toggle('done',state.masteryDone[def.key]);});
   }
