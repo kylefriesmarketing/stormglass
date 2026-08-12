@@ -25,7 +25,11 @@
     <header id="topbar" class="hud hidden">
       <div class="brand"><b>STORMGLASS</b><span>THE DROWNED COURTYARD</span></div>
       <div id="objective" class="objective"><small>CURRENT RITUAL</small><strong>Wake the water wheel</strong></div>
-      <button id="pause-btn" class="icon-btn" aria-label="Pause">Ⅱ</button>
+      <div class="top-actions">
+        <span id="camera-mode"><kbd>C</kbd> FREE CAMERA</span>
+        <button id="camera-btn" class="icon-btn" aria-label="Toggle free camera">CAM</button>
+        <button id="pause-btn" class="icon-btn" aria-label="Pause">Ⅱ</button>
+      </div>
     </header>
 
     <aside id="quest" class="hud hidden" aria-label="Ritual progress">
@@ -68,6 +72,8 @@
       <p class="eyebrow">BINDING LESSON</p>
       <div><kbd>WASD</kbd><span>Move</span><kbd>MOUSE</kbd><span>Aim</span></div>
       <div><kbd>HOLD ◀</kbd><span>Shape element</span><kbd>HOLD ▶</kbd><span>Focus burst</span></div>
+      <div><kbd>SPACE</kbd><span>Dash</span><kbd>WHEEL</kbd><span>Camera zoom</span></div>
+      <div><kbd>C</kbd><span>Free camera</span><kbd>Q</kbd><span>Swap shoulder</span></div>
       <p>Elements keep their momentum. Air bends trajectories. Fire turns water to steam. Wet clay breaks under stone.</p>
     </section>
 

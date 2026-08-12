@@ -25,7 +25,15 @@ assert.match(game, /new THREE\.InstancedMesh/, 'earth debris should use GPU inst
 assert.match(game, /THREE\.DynamicDrawUsage/, 'particle buffers should update on the GPU');
 assert.match(game, /shadowMap\.enabled=true/, 'real-time shadows should be enabled');
 assert.match(game, /makeNoiseTexture\('stone'/, 'procedural stone texture should be generated');
+assert.match(game, /function toggleFreeCamera/, 'free-flight camera toggle should exist');
+assert.match(game, /function updateFreeCamera/, 'free-flight movement should update independently');
+assert.match(game, /input\.distance=clamp/, 'mouse wheel should control follow-camera distance');
+assert.match(game, /input\.shoulder\*=-1/, 'shoulder swapping should be bound');
+assert.match(game, /dashQueued/, 'responsive air dash should be wired');
+assert.match(game, /function impactBurst/, 'world-space impact VFX should exist');
+assert.match(game, /world\.motes=new ParticleField/, 'ambient motes should be GPU particles');
 assert.match(css, /backdrop-filter:blur/, 'HUD should use spatial glass treatment');
+assert.match(css, /body\.free-camera/, 'free camera mode should receive distinct HUD treatment');
 assert.ok(fs.statSync(new URL('lib/three.min.js', root)).size > 500_000, 'local Three.js runtime should be bundled');
 assert.ok(worker.length > 700_000, 'hosting worker should embed the complete offline game');
 
