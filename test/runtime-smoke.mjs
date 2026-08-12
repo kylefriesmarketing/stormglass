@@ -21,6 +21,7 @@ class FakeElement {
     this.classList = { add: noop, remove: noop, toggle: noop };
   }
   addEventListener() {}
+  querySelector(selector) { return new FakeElement(selector); }
   setAttribute() {}
   focus() {}
   getContext() { return drawContext; }
@@ -64,6 +65,18 @@ assert.ok(report.player.x >= 0 && report.player.x <= 960, 'player should remain 
 assert.ok(report.particles.water > 750 && report.particles.water <= 1000, 'finite water particles should remain bounded');
 assert.ok(Number.isFinite(report.fields.maxHeat) && report.fields.maxHeat > 0, 'thermal field should stay live and finite');
 assert.ok(Number.isFinite(report.fields.maxWind), 'velocity field should stay finite');
+game.render();
+
+game.state.pointer.x = 110;
+game.state.pointer.y = 180;
+game.state.pointer.mode = 'focus';
+game.state.pointer.down = true;
+game.step(90);
+assert.ok(game.state.pointer.charge > .8, 'focus casting should accumulate charge');
+game.releaseFocus();
+assert.equal(game.state.pointer.charge, 0, 'focus release should spend its charge');
+game.state.pointer.down = false;
+game.render();
 
 game.setElement('fire');
 assert.equal(game.inspect().selected, 'fire');

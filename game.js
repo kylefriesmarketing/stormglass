@@ -38,6 +38,7 @@
   const embers = [];
   const hostile = [];
   const motes = [];
+  const castTrail = [];
   const keys = new Set();
   const touchKeys = new Set();
   const state = {
@@ -61,8 +62,9 @@
     castEnergy: 0,
     lastEarthLift: 0,
     player: { x: 110, y: 438, vx: 0, vy: 0, grounded: true, hp: 100, invuln: 0 },
-    pointer: { x: 150, y: 250, px: 150, py: 250, vx: 0, vy: 0, down: false, t: 0 },
+    pointer: { x: 150, y: 250, px: 150, py: 250, vx: 0, vy: 0, down: false, t: 0, mode: 'flow', charge: 0 },
     keeperClock: 0,
+    keeperTell: null,
     respawnClock: 0,
     hintClock: 0,
     discoveries: {}
@@ -109,11 +111,12 @@
 
   function resetWorld() {
     for (const arr of Object.values(A)) arr.fill(0);
-    water.length = looseEarth.length = steam.length = embers.length = hostile.length = motes.length = 0;
+    water.length = looseEarth.length = steam.length = embers.length = hostile.length = motes.length = castTrail.length = 0;
     Object.assign(state, {
       elapsed: 0, frame: 0, wheel: 0, wheelAngle: 0, furnace: 0, gate: 0,
       gateLift: 0, keeper: 100, keeperActive: false, won: false, shake: 0,
-      flash: 0, keeperClock: 0, respawnClock: 0, hintClock: 0, lastTip: '', discoveries: {}
+      flash: 0, keeperClock: 0, keeperTell: null, respawnClock: 0, hintClock: 0,
+      lastTip: '', discoveries: {}, castEnergy: 0
     });
     Object.assign(state.player, { x: 110, y: 438, vx: 0, vy: 0, grounded: true, hp: 100, invuln: 0 });
 
@@ -243,7 +246,9 @@
   function pointerDown(e) {
     if (!state.running || state.won) return;
     const p = pointerWorld(e);
-    Object.assign(state.pointer, { x: p.x, y: p.y, px: p.x, py: p.y, vx: 0, vy: 0, down: true, t: performance.now() });
+    const mode = e.button === 2 || keys.has('shift') ? 'focus' : 'flow';
+    Object.assign(state.pointer, { x: p.x, y: p.y, px: p.x, py: p.y, vx: 0, vy: 0, down: true, t: performance.now(), mode, charge: 0 });
+    castTrail.length = 0;
     canvas.setPointerCapture?.(e.pointerId);
     if (state.selected === 'earth') liftEarth(p.x, p.y, true);
     makeAudio();
@@ -257,6 +262,8 @@
     state.pointer.vx = clamp((p.x - state.pointer.px) / dt, -1500, 1500);
     state.pointer.vy = clamp((p.y - state.pointer.py) / dt, -1500, 1500);
     state.pointer.t = now;
+    castTrail.push({ x:p.x, y:p.y, life:1 });
+    if (castTrail.length > 24) castTrail.shift();
   }
 
   function pointerUp(e) {
@@ -266,6 +273,7 @@
       state.castEnergy = Math.min(1, speed / 1400);
       audio?.hiss(.1, .08);
     }
+    if (state.pointer.mode === 'focus' && state.pointer.charge > .12) releaseFocus();
     state.pointer.down = false;
     canvas.releasePointerCapture?.(e.pointerId);
   }
@@ -296,6 +304,8 @@
     const speed = hypot(p.vx, p.vy);
     const radius = state.selected === 'air' ? 120 : 92;
     const strength = clamp(.25 + speed / 900, .25, 1.8);
+    const focus = p.mode === 'focus';
+    if (focus) p.charge = clamp(p.charge + dt * .72, 0, 1);
     state.castEnergy = lerp(state.castEnergy, clamp(speed / 900, .12, 1), .2);
 
     if (state.selected === 'water') {
@@ -303,7 +313,7 @@
         if (!q.alive) continue;
         const dx = p.x - q.x, dy = p.y - q.y, d = hypot(dx, dy);
         if (d < radius && d > 1) {
-          const f = (1 - d / radius) * strength;
+          const f = (1 - d / radius) * (focus ? 1.35 + p.charge : strength);
           q.vx += (dx / d * 115 + p.vx * .38) * f * dt * 5;
           q.vy += (dy / d * 115 + p.vy * .38) * f * dt * 5;
         }
@@ -314,7 +324,7 @@
         if (!q.alive) continue;
         const dx = p.x - q.x, dy = p.y - q.y, d = hypot(dx, dy);
         if (d < radius * 1.3 && d > 1) {
-          const f = (1 - d / (radius * 1.3)) * strength;
+          const f = (1 - d / (radius * 1.3)) * (focus ? 1.4 + p.charge : strength);
           q.vx += (dx / d * 180 + p.vx * .48) * f * dt * 5;
           q.vy += (dy / d * 180 + p.vy * .48) * f * dt * 5;
         }
@@ -329,12 +339,38 @@
           if (d >= rr || solidCell(x, y)) continue;
           const f = (1 - d / rr) * strength;
           const k = id(x, y);
-          A.vx[k] += (p.vx / CW * .035 + dx / Math.max(1, d) * 1.4) * f;
-          A.vy[k] += (p.vy / CH * .035 + dy / Math.max(1, d) * 1.4) * f;
+          A.vx[k] += (p.vx / CW * .035 + dx / Math.max(1, d) * (focus ? 2.8 : 1.4)) * f;
+          A.vy[k] += (p.vy / CH * .035 + dy / Math.max(1, d) * (focus ? 2.8 : 1.4)) * f;
           if (state.selected === 'fire' && A.fire[k] > .04) A.temp[k] = Math.min(1.5, A.temp[k] + .04);
         }
       }
     }
+  }
+
+  function releaseFocus() {
+    const p = state.pointer, charge = p.charge, radius = 58 + charge * 82;
+    const launch = 120 + charge * 360;
+    if (state.selected === 'water') for (const q of water) {
+      if (!q.alive) continue;
+      const dx=q.x-p.x, dy=q.y-p.y, d=hypot(dx,dy);
+      if(d<radius&&d>1){const f=(1-d/radius)*launch;q.vx+=dx/d*f;q.vy+=dy/d*f;}
+    }
+    if (state.selected === 'earth') for (const q of looseEarth) {
+      if (!q.alive) continue;
+      const dx=q.x-p.x, dy=q.y-p.y, d=hypot(dx,dy);
+      if(d<radius*1.2&&d>1){const f=(1-d/(radius*1.2))*launch;q.vx+=dx/d*f;q.vy+=dy/d*f;}
+    }
+    const gx=p.x/CW, gy=p.y/CH, rr=radius/CW;
+    for(let y=Math.max(1,(gy-rr)|0);y<Math.min(GH-1,gy+rr);y++) for(let x=Math.max(1,(gx-rr)|0);x<Math.min(GW-1,gx+rr);x++){
+      const dx=x-gx,dy=y-gy,d=hypot(dx,dy);if(d>=rr||d<.2||solidCell(x,y))continue;
+      const k=id(x,y),f=(1-d/rr)*charge;
+      A.vx[k]+=dx/d*f*(state.selected==='air'?15:7);A.vy[k]+=dy/d*f*(state.selected==='air'?15:7);
+      if(state.selected==='fire'){A.temp[k]=Math.min(1.5,A.temp[k]+f*.35);A.fire[k]=Math.min(1.4,A.fire[k]+A.fire[id(gx,gy)]*f*.16);}
+    }
+    if(state.keeperActive){const d=hypot(p.x-830,p.y-420);if(d<radius+35){const mult={water:5,fire:4,air:2.5,earth:7}[state.selected];hurtKeeper(charge*mult*(1-d/(radius+35)),state.selected);}}
+    state.shake=Math.max(state.shake,.18+charge*.4);state.flash=Math.max(state.flash,charge*.18);
+    audio?.tone({water:128,fire:246,air:390,earth:82}[state.selected],.2,'triangle',.1,1.7);
+    audio?.hiss(.16,.07+charge*.08);p.charge=0;
   }
 
   function updatePlayer(dt) {
@@ -607,7 +643,7 @@
       whisper('the gate was not keeping you out.', 4.2);
       audio?.tone(67, .8, 'sawtooth', .16, .65);
     }
-    if (state.keeperActive) updateKeeper(dt);
+    if (state.keeperActive) updateKeeperV3(dt);
 
     if (state.wheel >= 100 && state.lastTip !== 'wheel') { state.lastTip = 'wheel'; whisper('water remembers the path. now bring the brazier east.', 4); audio?.tone(220, .3, 'sine', .12, 1.5); }
     if (state.furnace >= 100 && state.lastTip !== 'furnace') { state.lastTip = 'furnace'; whisper('heat below. water above. pressure between.', 4); audio?.tone(277, .35, 'sine', .12, 1.5); }
@@ -651,6 +687,28 @@
     const localFire = sample(A.fire, 830 / CW, 420 / CH);
     const localWater = sample(A.water, 830 / CW, 420 / CH);
     if (localFire > .35) hurtKeeper(localFire * dt * (localWater > .15 ? 1.8 : .55), 'fire');
+  }
+
+  function updateKeeperV3(dt) {
+    const localFire=sample(A.fire,830/CW,420/CH),localWater=sample(A.water,830/CW,420/CH);
+    if(localFire>.35)hurtKeeper(localFire*dt*(localWater>.15?1.8:.55),'fire');
+    if(state.keeperTell){
+      state.keeperTell.t-=dt;
+      if(state.keeperTell.t<=0){
+        const type=state.keeperTell.type,p=state.player,dx=p.x-830,dy=p.y-420,d=Math.max(1,hypot(dx,dy));
+        if(type==='gust'){hostile.push({type,x:815,y:399,vx:dx/d*235,vy:dy/d*235,life:3,r:16});audio?.hiss(.35,.12);}
+        else if(type==='rock'){hostile.push({type,x:820,y:390,vx:dx/d*175,vy:-180,life:4,r:8});audio?.tone(105,.18,'square',.07,.7);}
+        else{hostile.push({type:'ember',x:815,y:396,vx:dx/d*145,vy:dy/d*145-40,life:4,r:9});audio?.tone(240,.22,'sawtooth',.06,1.4);}
+        state.keeperTell=null;
+      }
+      return;
+    }
+    state.keeperClock+=dt;
+    if(state.keeperClock>1.95&&!state.won){
+      state.keeperClock=0;
+      state.keeperTell={type:['gust','rock','ember'][((state.frame/120)|0)%3],t:.72};
+      audio?.tone(73,.28,'sine',.05,1.15);
+    }
   }
 
   function updateHostile(dt) {
@@ -738,6 +796,8 @@
     updateObjectives(dt);
     updateMotes(dt);
     state.castEnergy *= Math.pow(.2, dt);
+    for(const p of castTrail)p.life-=dt*2.4;
+    while(castTrail.length&&castTrail[0].life<=0)castTrail.shift();
     state.shake = Math.max(0, state.shake - dt * 2.5);
     state.flash = Math.max(0, state.flash - dt * 2);
     state.whisperTimer = Math.max(0, state.whisperTimer - dt);
@@ -754,6 +814,13 @@
   }
 
   function updateHUD() {
+    const cast=document.querySelector('#cast-readout');
+    if(cast){
+      const focus=state.pointer.down&&state.pointer.mode==='focus';
+      cast.classList.toggle('focus',focus);cast.querySelector('b').textContent=focus?'focus':'flow';
+      cast.querySelector('span').textContent=focus?'release to burst':'drag to conduct';
+      cast.querySelector('i').style.width=`${focus?state.pointer.charge*100:0}%`;
+    }
     document.querySelector('#health-fill').style.width = `${state.player.hp}%`;
     document.querySelector('#keeper-meter').classList.toggle('hidden', !state.keeperActive);
     document.querySelector('#keeper-fill').style.width = `${state.keeper}%`;
@@ -778,17 +845,17 @@
     const sx = reducedMotion ? 0 : (Math.random() - .5) * state.shake * 8;
     const sy = reducedMotion ? 0 : (Math.random() - .5) * state.shake * 5;
     ctx.save(); ctx.translate(sx, sy);
-    drawSky();
-    drawAir();
-    drawStructuresBack();
-    drawTerrain();
-    drawWater();
-    drawReactive();
+    drawSkyV3();
+    drawAirV3();
+    drawStructuresBackV3();
+    drawTerrainV3();
+    drawWaterV3();
+    drawReactiveV3();
     drawLooseMatter();
-    drawStructuresFront();
+    drawStructuresFrontV3();
     drawCharacters();
     drawHostile();
-    drawCasting();
+    drawCastingV3();
     drawGlass();
     if (state.flash > 0 && !reducedMotion) { ctx.fillStyle = `rgba(237,245,224,${state.flash * .16})`; ctx.fillRect(0, 0, W, H); }
     ctx.restore();
@@ -969,6 +1036,38 @@
     ctx.strokeStyle='rgba(222,248,239,.11)';ctx.lineWidth=3;ctx.beginPath();ctx.arc(W*.32,H*.18,150,-2.6,-1.55);ctx.stroke();
   }
 
+  function drawSkyV3(){
+    const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#07151f');g.addColorStop(.46,'#173039');g.addColorStop(1,'#273b34');ctx.fillStyle=g;ctx.fillRect(-10,-10,W+20,H+20);
+    const glow=ctx.createRadialGradient(730,92,3,730,92,210);glow.addColorStop(0,'rgba(242,234,185,.55)');glow.addColorStop(.18,'rgba(152,205,193,.13)');glow.addColorStop(1,'rgba(70,112,115,0)');ctx.fillStyle=glow;ctx.fillRect(500,-40,450,350);
+    ctx.fillStyle='#e1dfbb';ctx.beginPath();ctx.arc(730,88,31,0,6.29);ctx.fill();ctx.fillStyle='#10242d';ctx.beginPath();ctx.arc(744,80,31,0,6.29);ctx.fill();
+    for(let layer=0;layer<3;layer++){ctx.fillStyle=['#0b1b24','#10252b','#17312f'][layer];ctx.globalAlpha=.72-layer*.12;ctx.beginPath();ctx.moveTo(0,385+layer*22);for(let x=0;x<=W;x+=40){const y=290+layer*46+Math.sin(x*.011+layer)*35+hash(x,layer)*28;ctx.lineTo(x,y);}ctx.lineTo(W,H);ctx.lineTo(0,H);ctx.closePath();ctx.fill();}ctx.globalAlpha=1;
+    ctx.fillStyle='rgba(5,12,16,.5)';for(let i=0;i<19;i++){const x=i*56-20,h=70+hash(i,9)*125,w=32+hash(i,4)*32;ctx.fillRect(x,420-h,w,h);ctx.fillStyle='rgba(210,193,123,.12)';if(i%3===0)ctx.fillRect(x+w*.35,432-h,3,3);ctx.fillStyle='rgba(5,12,16,.5)';}
+    ctx.strokeStyle='rgba(188,221,210,.08)';ctx.lineWidth=18;for(let i=0;i<3;i++){const y=130+i*62+Math.sin(state.elapsed*.06+i)*8;ctx.beginPath();ctx.moveTo(-30,y);ctx.bezierCurveTo(210,y-45,430,y+42,690,y-12);ctx.stroke();}
+    for(const p of motes){ctx.fillStyle=`rgba(222,239,209,${.08+p.life*.18})`;ctx.beginPath();ctx.arc(p.x,p.y,1+p.life,0,6.29);ctx.fill();}
+  }
+
+  function drawAirV3(){if(state.selected!=='air'&&!state.pointer.down&&averageWind()<.45)return;ctx.save();ctx.globalCompositeOperation='screen';for(let y=5;y<GH-8;y+=4)for(let x=3;x<GW-3;x+=5){const k=id(x,y),vx=A.vx[k],vy=A.vy[k],m=hypot(vx,vy);if(m<.16)continue;ctx.strokeStyle=`rgba(213,241,222,${clamp(m*.045,.035,.28)})`;ctx.lineWidth=1+Math.min(2,m*.12);ctx.beginPath();ctx.moveTo(x*CW,y*CH);ctx.quadraticCurveTo(x*CW+vx*2,y*CH+vy*2,x*CW+vx*5,y*CH+vy*5);ctx.stroke();}ctx.restore();}
+
+  function drawTerrainV3(){
+    ctx.fillStyle='#4b4133';ctx.beginPath();ctx.moveTo(0,H);for(let x=0;x<=W;x+=8)ctx.lineTo(x,groundY(clamp(x,1,W-1)));ctx.lineTo(W,H);ctx.closePath();ctx.fill();
+    for(let y=10;y<GH;y++)for(let x=0;x<GW;x++){const k=id(x,y),e=A.earth[k];if(e<.2)continue;const wet=A.wet[k],n=hash(x,y),px=x*CW,py=y*CH;ctx.fillStyle=`rgb(${lerp(120,64,wet)+n*18},${lerp(91,65,wet)+n*10},${lerp(55,58,wet)+n*7})`;ctx.globalAlpha=clamp(e,.3,1);ctx.beginPath();ctx.moveTo(px+n*2,py);ctx.lineTo(px+CW,py+(1-n)*1.8);ctx.lineTo(px+CW-.8,py+CH);ctx.lineTo(px,py+CH-1);ctx.closePath();ctx.fill();}ctx.globalAlpha=1;ctx.strokeStyle='rgba(237,196,120,.2)';ctx.lineWidth=1.4;ctx.beginPath();for(let x=0;x<W;x+=8){const y=groundY(x+1);if(x===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);}ctx.stroke();
+  }
+
+  function drawWaterV3(){ctx.save();ctx.globalCompositeOperation='screen';ctx.lineCap='round';for(const p of water){if(!p.alive)continue;const speed=hypot(p.vx,p.vy),len=clamp(2+speed*.025,2,14),ux=p.vx/Math.max(1,speed),uy=p.vy/Math.max(1,speed);ctx.strokeStyle=`rgba(39,137,195,${.22+Math.min(.38,speed/500)})`;ctx.lineWidth=5.2;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(p.x-ux*len,p.y-uy*len);ctx.stroke();ctx.strokeStyle=`rgba(174,239,255,${.16+Math.min(.45,speed/420)})`;ctx.lineWidth=1.35;ctx.beginPath();ctx.moveTo(p.x,p.y-1);ctx.lineTo(p.x-ux*len*.7,p.y-uy*len*.7-1);ctx.stroke();}ctx.restore();}
+
+  function drawReactiveV3(){ctx.save();for(let y=2;y<GH-2;y+=2)for(let x=2;x<GW-2;x+=2){const k=id(x,y),s=A.smoke[k];if(s>.06){ctx.fillStyle=`rgba(42,50,49,${s*.11})`;ctx.beginPath();ctx.arc(x*CW,y*CH,7+s*13,0,6.29);ctx.fill();}}ctx.globalCompositeOperation='lighter';for(let y=2;y<GH-2;y+=2)for(let x=2;x<GW-2;x+=2){const k=id(x,y),f=A.fire[k];if(f>.025){const sway=Math.sin(state.elapsed*11+x*1.7+y)*4*f,rr=5+f*13,g=ctx.createRadialGradient(x*CW+sway,y*CH+rr*.2,0,x*CW,y*CH,rr);g.addColorStop(0,`rgba(255,250,185,${clamp(f*1.2,0,1)})`);g.addColorStop(.26,`rgba(255,176,61,${clamp(f,0,.85)})`);g.addColorStop(.72,`rgba(230,61,24,${f*.45})`);g.addColorStop(1,'rgba(150,25,15,0)');ctx.fillStyle=g;ctx.beginPath();ctx.moveTo(x*CW-rr*.55,y*CH+rr*.45);ctx.quadraticCurveTo(x*CW+sway,y*CH-rr*1.3,x*CW+rr*.55,y*CH+rr*.45);ctx.fill();}}for(const p of steam)if(p.life>0){ctx.fillStyle=`rgba(218,242,232,${clamp(p.life*.17,0,.3)})`;ctx.beginPath();ctx.arc(p.x,p.y,6+(1.7-p.life)*6,0,6.29);ctx.fill();}for(const p of embers)if(p.life>0){ctx.fillStyle=`rgba(255,190,70,${p.life})`;ctx.beginPath();ctx.arc(p.x,p.y,1.5+p.life,0,6.29);ctx.fill();}ctx.restore();}
+
+  function stoneBlock(x,y,w,h,lit=0){const g=ctx.createLinearGradient(x,y,x,y+h);g.addColorStop(0,lit?'#68726a':'#46524f');g.addColorStop(1,lit?'#3d4947':'#293634');ctx.fillStyle=g;ctx.fillRect(x,y,w,h);ctx.strokeStyle='rgba(202,220,202,.15)';ctx.strokeRect(x+.5,y+.5,w-1,h-1);}
+  function drawStructuresBackV3(){ctx.save();ctx.shadowColor='rgba(0,0,0,.4)';ctx.shadowBlur=14;for(let i=0;i<9;i++)stoneBlock(38+i*21,108+(i%2)*2,22,17,i<2);for(let y=126;y<235;y+=18){stoneBlock(38,y,15,19);stoneBlock(208,y,15,19);}ctx.fillStyle='rgba(103,151,158,.23)';ctx.fillRect(58,133,130,78);ctx.strokeStyle='rgba(184,220,211,.32)';ctx.lineWidth=2;ctx.strokeRect(57,132,132,80);ctx.fillStyle='#1b2828';ctx.fillRect(202,196,34,13);ctx.strokeStyle='#b5a16e';ctx.strokeRect(202,196,34,13);ctx.shadowBlur=0;for(const x of [380,715,900]){ctx.strokeStyle='rgba(86,105,98,.9)';ctx.lineWidth=18;ctx.beginPath();ctx.moveTo(x-48,443);ctx.lineTo(x-48,255);ctx.arc(x,255,48,Math.PI,0);ctx.lineTo(x+48,443);ctx.stroke();ctx.strokeStyle='rgba(171,190,171,.13)';ctx.lineWidth=3;ctx.stroke();}ctx.restore();}
+
+  function drawStructuresFrontV3(){
+    const wheelGlow=state.wheel/100;ctx.save();ctx.translate(300,349);ctx.rotate(state.wheelAngle);ctx.shadowColor=`rgba(98,207,224,${wheelGlow})`;ctx.shadowBlur=18*wheelGlow;ctx.strokeStyle='#c19a61';ctx.lineWidth=8;ctx.beginPath();ctx.arc(0,0,44,0,6.29);ctx.stroke();ctx.lineWidth=4;for(let i=0;i<8;i++){ctx.rotate(Math.PI/4);ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(53,0);ctx.stroke();ctx.fillStyle='#78583a';ctx.fillRect(39,-8,22,16);}ctx.fillStyle='#ead092';ctx.beginPath();ctx.arc(0,0,9,0,6.29);ctx.fill();ctx.restore();
+    const heat=state.furnace/100,fg=ctx.createRadialGradient(522,428,4,522,428,78);fg.addColorStop(0,`rgba(255,129,42,${heat*.46})`);fg.addColorStop(1,'rgba(255,80,20,0)');ctx.fillStyle=fg;ctx.fillRect(440,345,165,130);for(let i=0;i<5;i++)stoneBlock(468+i*21,395+(i%2)*2,22,18,heat>.4);ctx.fillStyle='#111515';ctx.fillRect(497,413,50,36);ctx.strokeStyle='#a07e4d';ctx.lineWidth=4;ctx.strokeRect(468,394,106,58);ctx.fillStyle='rgba(76,159,174,.38)';ctx.fillRect(462,351,115,15);ctx.strokeStyle='#a9b8ae';ctx.lineWidth=3;ctx.strokeRect(462,350,115,17);
+    ctx.strokeStyle='#687a75';ctx.lineWidth=10;ctx.beginPath();ctx.moveTo(563,419);ctx.lineTo(601,419);ctx.lineTo(601,250);ctx.lineTo(615,250);ctx.stroke();ctx.strokeStyle=`rgba(213,242,224,${state.gate/170})`;ctx.lineWidth=3;ctx.stroke();const gy=215-state.gateLift*184;ctx.fillStyle='#263435';ctx.fillRect(594,gy,29,232);ctx.strokeStyle='#a1b2a9';ctx.lineWidth=2;for(let y=gy+5;y<gy+230;y+=18){ctx.beginPath();ctx.moveTo(594,y);ctx.lineTo(623,y);ctx.stroke();}ctx.fillStyle='#c4a665';ctx.fillRect(587,204,43,12);ctx.font='600 10px ui-monospace,monospace';ctx.textAlign='center';ctx.fillStyle='rgba(240,223,163,.7)';ctx.fillText('I · FLOW',300,414);ctx.fillText('II · BREATH',520,476);ctx.fillText('III · PRESSURE',603,188);ctx.textAlign='left';if(state.keeperTell){const t=state.keeperTell.t/.72,col={gust:'206,240,221',rock:'207,157,92',ember:'255,105,42'}[state.keeperTell.type];ctx.strokeStyle=`rgba(${col},${.35+t*.6})`;ctx.lineWidth=3;ctx.beginPath();ctx.arc(830,390,38+(1-t)*22,-Math.PI*.9,Math.PI*.4);ctx.stroke();ctx.fillStyle=`rgba(${col},.8)`;ctx.font='9px ui-monospace,monospace';ctx.fillText(state.keeperTell.type.toUpperCase(),805,330);}
+  }
+
+  function drawCastingV3(){const p=state.pointer,color={water:'85,205,255',fire:'255,133,45',air:'220,245,224',earth:'220,172,103'}[state.selected];ctx.save();ctx.globalCompositeOperation='screen';if(castTrail.length>1){ctx.lineCap='round';for(let i=1;i<castTrail.length;i++){const a=castTrail[i-1],b=castTrail[i];ctx.strokeStyle=`rgba(${color},${b.life*.42})`;ctx.lineWidth=1+b.life*5;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();}}const focus=p.down&&p.mode==='focus',r=14+state.castEnergy*8+(focus?p.charge*42:0);ctx.strokeStyle=`rgba(${color},${p.down?.9:.3})`;ctx.lineWidth=focus?3:1.5;ctx.beginPath();ctx.arc(p.x,p.y,r,0,6.29);ctx.stroke();if(focus){for(let i=0;i<8;i++){const a=i*.785-state.elapsed*2.2,rr=r+8;ctx.fillStyle=`rgba(${color},${.25+p.charge*.55})`;ctx.beginPath();ctx.arc(p.x+Math.cos(a)*rr,p.y+Math.sin(a)*rr,1.5+p.charge*2,0,6.29);ctx.fill();}}if(p.down&&!focus){ctx.strokeStyle=`rgba(${color},.65)`;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(p.px,p.py);ctx.lineTo(p.x,p.y);ctx.stroke();}ctx.restore();}
+
   function loop(now) {
     const realDt=clamp((now-lastNow)/1000,0,.05);lastNow=now;accumulator+=realDt;
     while(accumulator>=FIXED_DT){tick(FIXED_DT);accumulator-=FIXED_DT;}
@@ -1006,6 +1105,7 @@
   });
   canvas.addEventListener('pointerdown',pointerDown);canvas.addEventListener('pointermove',pointerMove);
   canvas.addEventListener('pointerup',pointerUp);canvas.addEventListener('pointercancel',pointerUp);
+  canvas.addEventListener('contextmenu',e=>e.preventDefault());
   window.addEventListener('keydown',e=>{
     const k=e.key.toLowerCase();
     if(['arrowleft','arrowright','arrowup','arrowdown',' '].includes(k))e.preventDefault();
@@ -1025,6 +1125,8 @@
     start: startGame,
     reset: resetWorld,
     step(frames=1){for(let i=0;i<frames;i++)tick(FIXED_DT);return this.inspect();},
+    render,
+    releaseFocus,
     inspect(){return {
       running:state.running,selected:state.selected,frame:state.frame,
       objectives:{wheel:+state.wheel.toFixed(2),furnace:+state.furnace.toFixed(2),gate:+state.gate.toFixed(2),keeper:+state.keeper.toFixed(2)},

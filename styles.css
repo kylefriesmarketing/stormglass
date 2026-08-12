@@ -220,3 +220,29 @@ kbd { border:1px solid rgba(255,255,255,.2); padding:2px 5px; border-radius:3px;
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior:auto !important; transition-duration:.01ms !important; animation-duration:.01ms !important; }
 }
+
+/* v3 — game-feel layer */
+.stage-wrap { box-shadow:0 42px 110px rgba(0,0,0,.72),0 0 0 7px rgba(132,159,151,.035),inset 0 0 80px rgba(160,220,218,.1); isolation:isolate; }
+.cast-readout {
+  position:absolute; left:50%; bottom:76px; transform:translateX(-50%);
+  display:grid; grid-template-columns:auto auto; gap:2px 8px; min-width:180px;
+  padding:7px 12px 6px; border:1px solid rgba(255,255,255,.12); border-radius:99px;
+  background:rgba(4,11,15,.62); backdrop-filter:blur(8px); color:#dfeae5;
+  font:9px ui-monospace,Consolas,monospace; text-transform:uppercase; letter-spacing:.1em; text-align:center;
+}
+.cast-readout b { color:#f1db9d; font-weight:500; }
+.cast-readout span { color:#8fa6a2; }
+.cast-readout i { grid-column:1/-1; display:block; width:0; height:2px; border-radius:4px; background:#dbeecf; box-shadow:0 0 8px currentColor; transition:width .08s; }
+.cast-readout.focus b { color:#fff0bd; }
+.cast-readout.focus { border-color:rgba(239,219,156,.34); }
+.objectives li.current { padding:8px 10px; margin-right:-10px; border-right:2px solid #cbd8ad; background:linear-gradient(90deg,transparent,rgba(213,228,192,.07)); text-shadow:0 2px 8px #000; }
+.element { overflow:hidden; position:relative; }
+.element::after { content:''; position:absolute; inset:auto 14% 0; height:2px; opacity:.2; background:currentColor; box-shadow:0 0 12px currentColor; }
+.element[data-element="water"] { color:var(--water); }
+.element[data-element="fire"] { color:var(--fire); }
+.element[data-element="air"] { color:var(--air); }
+.element[data-element="earth"] { color:var(--earth); }
+.element.active { border-color:currentColor; transform:translateY(-4px); }
+.element.active::after { opacity:.9; }
+.element b { color:var(--ink); }
+@media (max-width:720px){.cast-readout{display:none;}}
