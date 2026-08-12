@@ -63,7 +63,9 @@
     player: { x: 110, y: 438, vx: 0, vy: 0, grounded: true, hp: 100, invuln: 0 },
     pointer: { x: 150, y: 250, px: 150, py: 250, vx: 0, vy: 0, down: false, t: 0 },
     keeperClock: 0,
-    respawnClock: 0
+    respawnClock: 0,
+    hintClock: 0,
+    discoveries: {}
   };
 
   const save = loadSave();
@@ -111,7 +113,7 @@
     Object.assign(state, {
       elapsed: 0, frame: 0, wheel: 0, wheelAngle: 0, furnace: 0, gate: 0,
       gateLift: 0, keeper: 100, keeperActive: false, won: false, shake: 0,
-      flash: 0, keeperClock: 0, respawnClock: 0
+      flash: 0, keeperClock: 0, respawnClock: 0, hintClock: 0, lastTip: '', discoveries: {}
     });
     Object.assign(state.player, { x: 110, y: 438, vx: 0, vy: 0, grounded: true, hp: 100, invuln: 0 });
 
@@ -131,9 +133,12 @@
     rectEarth(83, 51, 26, 5, 1);
     for (let x = 45; x < 55; x++) for (let y = 53; y < 56; y++) A.earth[id(x, y)] = .76;
 
+    // A real cistern bottom with a narrow right-hand sluice: gravity alone only dribbles.
+    rectEarth(5, 27, 18, 2, 1);
+
     // Fuel lives in two real places. Flame must be carried from the brazier to the furnace.
-    seedFuel(18, 50, 3, 1);
-    seedFuel(64, 51, 4, 1);
+    seedFuel(18, 50, 3, 8);
+    seedFuel(64, 51, 4, 5);
     ignite(18, 49, 2.6);
 
     // Hanging cistern and a smaller furnace basin. Water is finite.
@@ -342,7 +347,10 @@
     p.vx = clamp(p.vx, -155, 155);
     if (jump && p.grounded) { p.vy = -290; p.grounded = false; audio?.tone(180, .09, 'sine', .05, 1.3); }
     p.vy += 780 * dt;
+    const oldX = p.x;
     p.x = clamp(p.x + p.vx * dt, 22, W - 22);
+    if (state.gateLift < .84 && oldX < 600 && p.x >= 588) { p.x = 588; p.vx = 0; }
+    if (state.gateLift < .84 && oldX > 621 && p.x <= 633) { p.x = 633; p.vx = 0; }
     p.y += p.vy * dt;
     const ground = groundY(p.x);
     if (p.y >= ground - 14) { p.y = ground - 14; p.vy = 0; p.grounded = true; }
@@ -466,6 +474,7 @@
       if (heat > .62 && p.y > 330 && p.x > 455 && p.x < 570 && Math.random() < heat * dt * 1.35) {
         p.alive = false;
         steam.push({ x: p.x, y: p.y, vx: p.vx * .25 + (Math.random() - .5) * 20, vy: -80 - Math.random() * 50, life: 1.7, hot: heat });
+        discover('steam', 'discovered: steam is water carrying heat and pressure.');
         A.temp[k] *= .87;
       }
 
@@ -527,7 +536,11 @@
         }
       } else p.y = ny;
       const wk = id(p.x / CW, p.y / CH);
-      if (A.water[wk] > .12) p.wet = clamp(p.wet + dt * .8, 0, 1);
+      if (A.water[wk] > .12) {
+        const wasDry = p.wet <= .3;
+        p.wet = clamp(p.wet + dt * .8, 0, 1);
+        if (wasDry && p.wet > .3) discover('mud', 'discovered: wet earth keeps weight but loses its bounce.');
+      }
       if (sample(A.temp, p.x / CW, p.y / CH) > .6) p.wet = Math.max(0, p.wet - dt * .7);
       if (state.keeperActive && hypot(p.x - 830, p.y - 420) < 47 && hypot(p.vx, p.vy) > 82 && p.hitCd <= 0) {
         hurtKeeper(clamp(hypot(p.vx, p.vy) * .035, 1.4, 7), p.wet > .35 ? 'mud' : 'earth');
@@ -581,7 +594,7 @@
     }
     if (state.wheel >= 99) {
       const feed = clamp(heat / 34, 0, 1) * clamp(.25 + wind / 80, 0, 1);
-      state.furnace = clamp(state.furnace + feed * dt * 9, 0, 100);
+      state.furnace = clamp(state.furnace + feed * dt * 18, 0, 100);
       if (state.furnace > 18) {
         A.temp[furnaceCell] = Math.max(A.temp[furnaceCell], .84 + state.furnace / 250);
         A.temp[furnaceCell - GW] = Math.max(A.temp[furnaceCell - GW], .72);
@@ -598,6 +611,22 @@
 
     if (state.wheel >= 100 && state.lastTip !== 'wheel') { state.lastTip = 'wheel'; whisper('water remembers the path. now bring the brazier east.', 4); audio?.tone(220, .3, 'sine', .12, 1.5); }
     if (state.furnace >= 100 && state.lastTip !== 'furnace') { state.lastTip = 'furnace'; whisper('heat below. water above. pressure between.', 4); audio?.tone(277, .35, 'sine', .12, 1.5); }
+
+    state.hintClock += dt;
+    if (state.hintClock > 14 && state.whisperTimer <= 0) {
+      state.hintClock = 0;
+      if (state.wheel < 20) whisper('water: pull from the cistern sluice, then sweep through the wheel.', 4.5);
+      else if (state.furnace < 20) whisper('fire: carry the left brazier east. air: fan it inside the furnace.', 4.5);
+      else if (state.gate < 20) whisper('the basin is already wet. keep heat below it and steam beneath the gate.', 4.5);
+      else if (state.keeperActive) whisper('the keeper weighs more when soaked. mud and momentum finish the lesson.', 4.5);
+    }
+  }
+
+  function discover(name, text) {
+    if (state.discoveries[name]) return;
+    state.discoveries[name] = true;
+    whisper(text, 4.2);
+    audio?.tone(name === 'steam' ? 392 : 146.8, .32, 'triangle', .09, 1.35);
   }
 
   function updateKeeper(dt) {
