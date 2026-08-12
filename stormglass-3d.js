@@ -11,7 +11,7 @@
     castName: $('#cast-name'), castHint: $('#cast-hint'), health: $('#health-fill'), healthValue: $('#health-value'),
     focus: $('#focus-fill'), focusValue: $('#focus-value'), toast: $('#toast'), combo: $('#combo'), damage: $('#damage-flash'),
     tutorial: $('#tutorial'), pause: $('#pause'), ending: $('#ending'), fallback: $('#fallback'),
-    cameraMode: $('#camera-mode'), cameraButton: $('#camera-btn')
+    cameraMode: $('#camera-mode'), cameraButton: $('#camera-btn'), mastery: $('#mastery')
   };
 
   const ELEMENTS = {
@@ -20,6 +20,13 @@
     air: { color: 0xc6fff1, name: 'AIR', hint: 'BEND THE FLOW' },
     earth: { color: 0xd2a861, name: 'EARTH', hint: 'GIVE FORCE A BODY' }
   };
+  const ARENA = { minX:-44, maxX:44, minZ:-54, maxZ:36, gateZ:-29.7, keeperZ:-43 };
+  const SHRINE_DEFS = [
+    {key:'water',name:'Deepwell',color:0x55d9ff,pos:new THREE.Vector3(-33,0,20),gift:'Water slowly restores your body'},
+    {key:'fire',name:'Emberheart',color:0xff6a3d,pos:new THREE.Vector3(33,0,18),gift:'Fire reactions strike harder'},
+    {key:'air',name:'Skybreath',color:0xc6fff1,pos:new THREE.Vector3(-33,0,-20),gift:'Dashing costs less focus'},
+    {key:'earth',name:'Stoneblood',color:0xd2a861,pos:new THREE.Vector3(33,0,-21),gift:'Stone wards reduce incoming damage'}
+  ];
   const SAVE_KEY = 'stormglass-save';
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -31,7 +38,7 @@
 
   let renderer, scene, camera, clock, groundPlane, player, keeper, wheel, furnace, gate, gateGlow;
   let furnaceLight, playerLight, moonLight, earthField, aimRune, castBeam;
-  const world = { water: null, fire: null, smoke: null, steam: null, air: null, sparks: null, motes: null, enemies: [], ruins: [], vfx: [], machineRunes: [] };
+  const world = { water: null, fire: null, smoke: null, steam: null, air: null, sparks: null, motes: null, enemies: [], ruins: [], vfx: [], machineRunes: [], shrines: [], beacon: null };
   const input = { keys: {}, cast: false, focus: false, focusCharge: 0, yaw: 0, pitch: -0.22, pointerLocked: false,
     distance: 11, shoulder: 1, freeCam: false, freeSpeed: 12, dashQueued: false };
   const state = {
@@ -39,7 +46,8 @@
     wheel: 0, heat: 0, pressure: 0, keeperHealth: 100, keeperWet: 0, keeperHeat: 0, keeperMud: 0,
     keeperStagger: 0, keeperAwake: false, gateOpen: 0, combos: 0, casts: 0, lastSave: 0, toastTimer: 0,
     objective: 0, tutorialSeen: false, checkpoint: new THREE.Vector3(0, 0, 27), muted: false,
-    moveVelocity: new THREE.Vector3(), dashCd: 0
+    moveVelocity: new THREE.Vector3(), dashCd: 0, maxEnergy: 100, keeperPhase: 1,
+    masteries: {water:0,fire:0,air:0,earth:0}, masteryDone: {water:false,fire:false,air:false,earth:false}
   };
 
   function makeNoiseTexture(kind, base, accent, size = 128) {
@@ -101,7 +109,7 @@
       this.mesh=new THREE.InstancedMesh(new THREE.DodecahedronGeometry(.18,0),material,max); this.mesh.castShadow=true;this.mesh.receiveShadow=true;this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);scene.add(this.mesh);this.cursor=0;
     }
     spawn(pos,vel,life=3,scale=1){const p=this.items[this.cursor++%this.max];p.alive=true;p.p.copy(pos);p.v.copy(vel);p.life=life;p.scale=scale;p.spin.set(rand(-5,5),rand(-5,5),rand(-5,5));return p;}
-    update(dt){for(let i=0;i<this.max;i++){const p=this.items[i];if(p.alive){p.life-=dt;p.v.y-=12*dt;p.p.addScaledVector(p.v,dt);if(p.p.y<.16){p.p.y=.16;p.v.y=Math.abs(p.v.y)*.28;p.v.x*=.72;p.v.z*=.72;if(p.v.lengthSq()<.18)p.life-=dt*4;}if(state.keeperAwake&&keeper&&p.p.distanceToSquared(keeper.position)<4.3){damageKeeper(4.5*p.scale,'earth');p.alive=false;}if(p.life<=0)p.alive=false;}dummy.position.set(p.alive?p.p.x:9999,p.alive?p.p.y:9999,p.alive?p.p.z:9999);dummy.rotation.x+=p.spin.x*dt;dummy.rotation.y+=p.spin.y*dt;dummy.rotation.z+=p.spin.z*dt;dummy.scale.setScalar(p.scale);dummy.updateMatrix();this.mesh.setMatrixAt(i,dummy.matrix);}this.mesh.instanceMatrix.needsUpdate=true;}
+    update(dt){for(let i=0;i<this.max;i++){const p=this.items[i];if(p.alive){p.life-=dt;p.v.y-=12*dt;p.p.addScaledVector(p.v,dt);if(p.p.y<.16){p.p.y=.16;p.v.y=Math.abs(p.v.y)*.28;p.v.x*=.72;p.v.z*=.72;if(p.v.lengthSq()<.18)p.life-=dt*4;}if(state.keeperAwake&&keeper&&p.p.distanceToSquared(tempV2.copy(keeper.position).setY(keeper.position.y+3))<12){damageKeeper(4.5*p.scale,'earth');p.alive=false;}if(p.life<=0)p.alive=false;}dummy.position.set(p.alive?p.p.x:9999,p.alive?p.p.y:9999,p.alive?p.p.z:9999);dummy.rotation.x+=p.spin.x*dt;dummy.rotation.y+=p.spin.y*dt;dummy.rotation.z+=p.spin.z*dt;dummy.scale.setScalar(p.scale);dummy.updateMatrix();this.mesh.setMatrixAt(i,dummy.matrix);}this.mesh.instanceMatrix.needsUpdate=true;}
     clear(){this.items.forEach(p=>p.alive=false);}
   }
   function makeRune(x,z,color,scale=1){const material=new THREE.MeshBasicMaterial({color,transparent:true,opacity:.18,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide});const rune=new THREE.Mesh(new THREE.RingGeometry(1.8*scale,2.05*scale,48),material);rune.rotation.x=-Math.PI/2;rune.position.set(x,.08,z);scene.add(rune);world.machineRunes.push(rune);return rune;}
@@ -111,16 +119,20 @@
     const beamGeometry=new THREE.BufferGeometry();beamGeometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(6),3).setUsage(THREE.DynamicDrawUsage));castBeam=new THREE.Line(beamGeometry,new THREE.LineBasicMaterial({color:ELEMENTS.water.color,transparent:true,opacity:0,blending:THREE.AdditiveBlending,depthWrite:false}));castBeam.frustumCulled=false;scene.add(castBeam);
     aimRune=new THREE.Mesh(new THREE.RingGeometry(.44,.57,32),new THREE.MeshBasicMaterial({color:ELEMENTS.water.color,transparent:true,opacity:.65,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide}));aimRune.rotation.x=-Math.PI/2;scene.add(aimRune);
     makeRune(-20,-8,0x55d9ff,1.45);makeRune(20,-8,0xff6a3d,1.55);makeRune(0,-24,0xb8fff0,1.15);
+    const beacon=new THREE.Group(),beam=new THREE.Mesh(new THREE.CylinderGeometry(.12,.68,13,20,1,true),new THREE.MeshBasicMaterial({color:0x55d9ff,transparent:true,opacity:.12,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide})),halo=new THREE.Mesh(new THREE.TorusGeometry(1.15,.075,7,36),new THREE.MeshBasicMaterial({color:0x55d9ff,transparent:true,opacity:.55,blending:THREE.AdditiveBlending,depthWrite:false}));
+    beam.position.y=6.5;halo.rotation.x=Math.PI/2;halo.position.y=.18;beacon.add(beam,halo);scene.add(beacon);world.beacon={group:beacon,beam,halo};
   }
   function impactBurst(pos,color=0xffffff,power=1){
     if(!scene)return;const material=new THREE.MeshBasicMaterial({color,transparent:true,opacity:.85,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide});const ring=new THREE.Mesh(new THREE.RingGeometry(.28,.42,28),material);ring.rotation.x=-Math.PI/2;ring.position.copy(pos);ring.position.y=Math.max(.09,ring.position.y);scene.add(ring);const light=new THREE.PointLight(color,1.8*power,6+power*4,2);light.position.copy(ring.position).add(new THREE.Vector3(0,.5,0));scene.add(light);world.vfx.push({mesh:ring,material,light,life:.5,max:.5,power});
   }
   function updateVfx(dt){
-    world.motes.update(dt,(p,d)=>{p.p.addScaledVector(p.v,d);p.p.x+=Math.sin(p.seed+state.time*.35)*d*.04;p.p.z+=Math.cos(p.seed+state.time*.28)*d*.04;if(p.p.y>12)p.p.y=.3;if(Math.abs(p.p.x)>43)p.p.x*=-.98;if(Math.abs(p.p.z)>33)p.p.z*=-.98;return true;});
+    world.motes.update(dt,(p,d)=>{p.p.addScaledVector(p.v,d);p.p.x+=Math.sin(p.seed+state.time*.35)*d*.04;p.p.z+=Math.cos(p.seed+state.time*.28)*d*.04;if(p.p.y>12)p.p.y=.3;if(p.p.x<ARENA.minX||p.p.x>ARENA.maxX)p.p.x*=-.98;if(p.p.z<ARENA.minZ||p.p.z>ARENA.maxZ)p.p.z=ARENA.maxZ;return true;});
     for(let i=world.vfx.length-1;i>=0;i--){const fx=world.vfx[i];fx.life-=dt;const t=1-fx.life/fx.max;fx.mesh.scale.setScalar(1+t*5*fx.power);fx.material.opacity=Math.max(0,(1-t)*.8);fx.light.intensity=Math.max(0,(1-t)*2*fx.power);if(fx.life<=0){scene.remove(fx.mesh);scene.remove(fx.light);fx.mesh.geometry.dispose();fx.material.dispose();world.vfx.splice(i,1);}}
     world.machineRunes.forEach((r,i)=>{r.rotation.z+=dt*(i%2?.22:-.18);const progress=[state.wheel,state.heat,state.pressure][i]/100;r.material.opacity=.08+progress*.42+Math.sin(state.time*2+i)*.035;r.scale.setScalar(1+Math.sin(state.time*1.4+i)*.025);});
     if(aimRune){aimRune.visible=!input.freeCam&&state.running&&!state.paused;const target=aimPoint();aimRune.position.set(target.x,.1,target.z);aimRune.rotation.z+=dt*.9;aimRune.material.color.setHex(ELEMENTS[state.selected].color);aimRune.scale.setScalar(1+input.focusCharge*1.8);}
     if(castBeam){castBeam.visible=!input.freeCam&&(input.cast||input.focus);const a=handPos(),b=aimPoint().clone();const pos=castBeam.geometry.attributes.position.array;pos[0]=a.x;pos[1]=a.y;pos[2]=a.z;pos[3]=b.x;pos[4]=b.y+.12;pos[5]=b.z;castBeam.geometry.attributes.position.needsUpdate=true;castBeam.material.color.setHex(ELEMENTS[state.selected].color);castBeam.material.opacity=input.cast?.32:.12+input.focusCharge*.48;}
+    if(world.beacon){const targets=[[-20,-8,0x55d9ff],[20,-8,0xff6a3d],[0,-24,0xc6fff1],[keeper?.position.x||0,keeper?.position.z||ARENA.keeperZ,0xd2a861]],target=targets[Math.min(state.objective,3)];world.beacon.group.visible=state.running&&!state.ended;world.beacon.group.position.set(target[0],.05,target[1]);world.beacon.beam.material.color.setHex(target[2]);world.beacon.halo.material.color.setHex(target[2]);world.beacon.beam.material.opacity=.08+Math.sin(state.time*2.2)*.035;world.beacon.halo.material.opacity=.38+Math.sin(state.time*3)*.17;world.beacon.halo.rotation.z+=dt*.6;}
+    world.shrines.forEach((s,i)=>{s.crystal.rotation.y+=dt*(.55+i*.08);s.orbit.rotation.z+=dt*(i%2?.7:-.7);const progress=state.masteries[s.def.key]/100;s.crystal.position.y=2.05+Math.sin(state.time*1.8+i)*.12;s.crystalMat.emissiveIntensity=.2+progress*1.4+(s.done?Math.sin(state.time*4)*.35:0);s.light.intensity=.25+progress*1.8;});
     playerLight.color.setHex(ELEMENTS[state.selected].color);playerLight.intensity=1.05+(input.cast?.55:0)+input.focusCharge*1.2;
   }
 
@@ -141,10 +153,10 @@
     const ceramic=mat({map:ceramicTex,color:0xb1cec5,roughness:.38,metalness:.08});
     world.materials={stone,soil,wood,metal,bronze,ceramic};
 
-    groundPlane=mesh(new THREE.PlaneGeometry(90,72,20,16),soil,0,0,0,false,true);groundPlane.rotation.x=-Math.PI/2;
-    const under=mesh(new THREE.PlaneGeometry(120,100),mat({color:0x071012,roughness:1}),0,-.12,0,false,true);under.rotation.x=-Math.PI/2;
+    groundPlane=mesh(new THREE.PlaneGeometry(90,108,20,24),soil,0,0,0,false,true);groundPlane.rotation.x=-Math.PI/2;
+    const under=mesh(new THREE.PlaneGeometry(124,132),mat({color:0x071012,roughness:1}),0,-.12,-6,false,true);under.rotation.x=-Math.PI/2;
     // Broken outer walls and an ancient central causeway.
-    for(let z=-31;z<=31;z+=8){const h=rand(2.8,6.8);box(rand(2.7,5),h,2.1,stone,-43,h/2,z).rotation.y=rand(-.08,.08);box(rand(2.7,5),h,2.1,stone,43,h/2,z).rotation.y=rand(-.08,.08);}
+    for(let z=-49;z<=31;z+=8){const h=rand(2.8,6.8);box(rand(2.7,5),h,2.1,stone,-43,h/2,z).rotation.y=rand(-.08,.08);box(rand(2.7,5),h,2.1,stone,43,h/2,z).rotation.y=rand(-.08,.08);}
     for(let x=-38;x<=38;x+=8){if(Math.abs(x)<7)continue;const h=rand(2.4,5.4);box(rand(3.2,6),h,2,stone,x,h/2,-34).rotation.y=rand(-.06,.06);}
     for(let x=-40;x<=40;x+=10){const b=box(rand(2,5),rand(.25,.7),rand(1.5,4),stone,x,.15,rand(-26,30));b.rotation.y=rand(0,Math.PI);}
     for(const p of [[-31,-19],[31,-19],[-29,14],[29,14],[-12,-18],[12,-18]]){
@@ -182,9 +194,23 @@
     const bowl=new THREE.Mesh(new THREE.TorusGeometry(2.2,.28,9,24),bronze);bowl.position.set(0,1.5,-24);bowl.rotation.x=Math.PI/2;scene.add(bowl);
     const bowlDisk=new THREE.Mesh(new THREE.CircleGeometry(2.15,24),mat({color:0x163c3f,emissive:0x0f6f71,emissiveIntensity:.2,transparent:true,opacity:.75}));bowlDisk.position.set(0,1.5,-24);bowlDisk.rotation.x=-Math.PI/2;scene.add(bowlDisk);world.bowl=bowlDisk;
 
+    buildShrines(stone,bronze);
     buildPlayer(ceramic,wood,metal);
     buildKeeper(ceramic,bronze,stone);
     buildParticles(stone);
+  }
+
+  function buildShrines(stone,bronze){
+    SHRINE_DEFS.forEach((def,index)=>{
+      const group=new THREE.Group();group.position.copy(def.pos);scene.add(group);
+      const base=new THREE.Mesh(new THREE.CylinderGeometry(2.3,2.75,.75,8),stone);base.position.y=.38;base.castShadow=true;base.receiveShadow=true;group.add(base);
+      const rim=new THREE.Mesh(new THREE.TorusGeometry(1.65,.16,8,32),bronze);rim.position.y=.84;rim.rotation.x=Math.PI/2;group.add(rim);
+      const crystalMat=new THREE.MeshStandardMaterial({color:def.color,emissive:def.color,emissiveIntensity:.25,roughness:.22,metalness:.28,transparent:true,opacity:.76});
+      const crystal=new THREE.Mesh(new THREE.OctahedronGeometry(.72,0),crystalMat);crystal.position.y=2.05;crystal.rotation.z=Math.PI/4;crystal.castShadow=true;group.add(crystal);
+      const orbit=new THREE.Mesh(new THREE.TorusGeometry(1.05,.055,6,28),new THREE.MeshBasicMaterial({color:def.color,transparent:true,opacity:.22,blending:THREE.AdditiveBlending,depthWrite:false}));orbit.position.y=2.05;orbit.rotation.x=index%2?Math.PI/2:Math.PI/3;group.add(orbit);
+      const light=new THREE.PointLight(def.color,.32,7,2);light.position.y=2.1;group.add(light);
+      world.shrines.push({def,group,crystal,crystalMat,orbit,light,done:false});
+    });
   }
 
   function buildPlayer(ceramic,wood,metal){
@@ -267,7 +293,7 @@
   }
 
   function startGame(){
-    audio.init();UI.boot.classList.remove('active');[UI.topbar,UI.quest,UI.elements,UI.vitals,UI.reticle,UI.castReadout].forEach(x=>x.classList.remove('hidden'));
+    audio.init();UI.boot.classList.remove('active');[UI.topbar,UI.quest,UI.elements,UI.vitals,UI.reticle,UI.castReadout,UI.mastery].forEach(x=>x.classList.remove('hidden'));
     if(!state.tutorialSeen)UI.tutorial.classList.remove('hidden');state.running=true;state.paused=false;clock.start();canvas.requestPointerLock?.();toast('The courtyard remembers your footsteps.');audio.tone(220,.7,'sine',.06);updateHUD();
   }
 
@@ -277,13 +303,13 @@
 
   function aimPoint(){
     const dir=new THREE.Vector3(0,0,-1).applyEuler(camera.rotation);const origin=camera.position;const t=(.12-origin.y)/dir.y;
-    if(t>0){tempV.copy(origin).addScaledVector(dir,t);tempV.x=clamp(tempV.x,-40,40);tempV.z=clamp(tempV.z,-32,31);return tempV;}
+    if(t>0){tempV.copy(origin).addScaledVector(dir,t);tempV.x=clamp(tempV.x,ARENA.minX+2,ARENA.maxX-2);tempV.z=clamp(tempV.z,ARENA.minZ+2,ARENA.maxZ-2);return tempV;}
     return tempV.copy(player.position).add(new THREE.Vector3(Math.sin(input.yaw)*-12,0,Math.cos(input.yaw)*-12));
   }
   function handPos(out=new THREE.Vector3()){return out.copy(player.position).add(new THREE.Vector3(.75,2.8,0).applyAxisAngle(new THREE.Vector3(0,1,0),player.rotation.y));}
 
   function castElement(dt){
-    if(state.energy<1)return;const target=aimPoint().clone(),origin=handPos(),dir=target.clone().sub(origin).normalize(),boost=1+input.focusCharge*.65;
+    if(state.energy<1)return;const target=aimPoint().clone(),origin=handPos(),dir=target.clone().sub(origin).normalize(),boost=(1+input.focusCharge*.65)*(state.masteryDone[state.selected]?1.24:1);
     state.energy=Math.max(0,state.energy-dt*(state.selected==='earth'?9:6));state.casts+=dt;UI.reticle.classList.add('casting');
     if(state.selected==='water'){
       for(let i=0;i<Math.ceil(38*dt);i++){const v=dir.clone().multiplyScalar(rand(10,14)*boost);v.add(new THREE.Vector3(rand(-.8,.8),rand(-.3,1),rand(-.8,.8)));world.water.spawn(origin,v,rand(2.3,4.2));}
@@ -317,14 +343,14 @@
     const forward=new THREE.Vector3(-Math.sin(input.yaw),0,-Math.cos(input.yaw)),right=new THREE.Vector3(-forward.z,0,forward.x),move=new THREE.Vector3();
     if(input.keys.KeyW||input.keys.ArrowUp)move.add(forward);if(input.keys.KeyS||input.keys.ArrowDown)move.sub(forward);if(input.keys.KeyD||input.keys.ArrowRight)move.add(right);if(input.keys.KeyA||input.keys.ArrowLeft)move.sub(right);
     if(move.lengthSq())move.normalize();const speed=input.keys.ShiftLeft?9.2:6.4;const desired=move.multiplyScalar(speed);state.moveVelocity.lerp(desired,1-Math.exp(-dt*(move.lengthSq()?13:9)));
-    state.dashCd=Math.max(0,state.dashCd-dt);if(input.dashQueued){input.dashQueued=false;if(state.dashCd<=0&&state.energy>=12){const dash=state.moveVelocity.lengthSq()>.1?state.moveVelocity.clone().normalize():forward;player.position.addScaledVector(dash,4.1);state.energy-=12;state.dashCd=.65;impactBurst(player.position,0xb8fff0,1.25);for(let i=0;i<26;i++)world.air.spawn(player.position.clone().add(new THREE.Vector3(rand(-.8,.8),rand(.2,2),rand(-.8,.8))),dash.clone().multiplyScalar(rand(-9,-3)).add(new THREE.Vector3(rand(-2,2),rand(0,3),rand(-2,2))),rand(.35,.8));audio.burst('air',.6);}}
+    state.dashCd=Math.max(0,state.dashCd-dt);if(input.dashQueued){input.dashQueued=false;const dashCost=state.masteryDone.air?6:12;if(state.dashCd<=0&&state.energy>=dashCost){const dash=state.moveVelocity.lengthSq()>.1?state.moveVelocity.clone().normalize():forward;player.position.addScaledVector(dash,4.1);state.energy-=dashCost;state.dashCd=state.masteryDone.air?.38:.65;impactBurst(player.position,0xb8fff0,1.25);for(let i=0;i<26;i++)world.air.spawn(player.position.clone().add(new THREE.Vector3(rand(-.8,.8),rand(.2,2),rand(-.8,.8))),dash.clone().multiplyScalar(rand(-9,-3)).add(new THREE.Vector3(rand(-2,2),rand(0,3),rand(-2,2))),rand(.35,.8));audio.burst('air',.6);}}
     player.position.addScaledVector(state.moveVelocity,dt);
     if(state.moveVelocity.lengthSq()>.15){if(!input.cast&&!input.focus)player.rotation.y=lerpAngle(player.rotation.y,Math.atan2(state.moveVelocity.x,state.moveVelocity.z),dt*11);player.userData.walk=(player.userData.walk||0)+dt*(8+state.moveVelocity.length());player.position.y=Math.abs(Math.sin(player.userData.walk))*.055;}else player.position.y=lerp(player.position.y,0,dt*10);
     if(input.cast||input.focus){const a=aimPoint();player.rotation.y=lerpAngle(player.rotation.y,Math.atan2(a.x-player.position.x,a.z-player.position.z),dt*12);}
-    player.position.x=clamp(player.position.x,-40.5,40.5);player.position.z=clamp(player.position.z,state.gateOpen>.8?-46:-26.5,31);
+    player.position.x=clamp(player.position.x,ARENA.minX+2,ARENA.maxX-2);player.position.z=clamp(player.position.z,state.gateOpen>.8?ARENA.minZ+4:ARENA.gateZ+3,ARENA.maxZ-3);
     if(input.focus){input.focusCharge=clamp(input.focusCharge+dt*.75,0,1);state.energy=Math.max(0,state.energy-dt*2.5);}else input.focusCharge=Math.max(0,input.focusCharge-dt*3);
     if(input.cast)castElement(dt);else{UI.reticle.classList.remove('casting');audio.stopLoop();}
-    if(!input.cast&&!input.focus)state.energy=clamp(state.energy+dt*10,0,100);
+    if(!input.cast&&!input.focus)state.energy=clamp(state.energy+dt*10,0,state.maxEnergy);
     player.userData.staff.rotation.z=lerp(player.userData.staff.rotation.z,input.cast?-.72:-.18,dt*9);
     player.userData.crystal.rotation.y+=dt*2.5;player.userData.crystal.scale.setScalar(1+Math.sin(state.time*5)*.08+input.focusCharge*.45);
   }
@@ -336,7 +362,7 @@
   function updateFreeCamera(dt){
     camera.rotation.order='YXZ';camera.rotation.set(input.pitch,input.yaw,0);const forward=new THREE.Vector3(0,0,-1).applyEuler(camera.rotation),right=new THREE.Vector3(1,0,0).applyEuler(camera.rotation),move=new THREE.Vector3();
     if(input.keys.KeyW||input.keys.ArrowUp)move.add(forward);if(input.keys.KeyS||input.keys.ArrowDown)move.sub(forward);if(input.keys.KeyD||input.keys.ArrowRight)move.add(right);if(input.keys.KeyA||input.keys.ArrowLeft)move.sub(right);if(input.keys.KeyE)move.y+=1;if(input.keys.KeyQ)move.y-=1;
-    if(move.lengthSq())camera.position.addScaledVector(move.normalize(),input.freeSpeed*(input.keys.ShiftLeft?2.4:1)*dt);camera.position.x=clamp(camera.position.x,-58,58);camera.position.y=clamp(camera.position.y,.8,36);camera.position.z=clamp(camera.position.z,-58,48);
+    if(move.lengthSq())camera.position.addScaledVector(move.normalize(),input.freeSpeed*(input.keys.ShiftLeft?2.4:1)*dt);camera.position.x=clamp(camera.position.x,ARENA.minX-14,ARENA.maxX+14);camera.position.y=clamp(camera.position.y,.8,36);camera.position.z=clamp(camera.position.z,ARENA.minZ-4,ARENA.maxZ+12);
   }
 
   function updateParticles(dt){
@@ -364,6 +390,16 @@
     // Hot furnace boils water routed through the nearby channel, producing a steady pressure source.
     if(state.wheel>=100&&state.heat>35&&Math.random()<dt*(state.heat/7)){const p=new THREE.Vector3(rand(15,21),rand(.2,1),rand(-10,-5));spawnSteam(p,new THREE.Vector3(rand(-2,2),rand(2,5),rand(-4,-1)));}
   }
+  function updateShrines(dt){
+    world.shrines.forEach(s=>{
+      if(s.done)return;let count=0;
+      if(s.def.key==='earth'){const r2=16;for(const p of earthField.items)if(p.alive&&p.p.distanceToSquared(s.def.pos)<r2)count++;}
+      else count=world[s.def.key].countNear(s.def.pos,4);
+      if(count>0)state.masteries[s.def.key]=clamp(state.masteries[s.def.key]+dt*(2+Math.min(18,count)*1.15),0,100);
+      if(state.masteries[s.def.key]>=100){s.done=true;state.masteryDone[s.def.key]=true;state.maxEnergy+=8;state.energy=state.maxEnergy;state.health=clamp(state.health+22,0,100);s.crystalMat.opacity=1;impactBurst(s.def.pos.clone().add(new THREE.Vector3(0,1,0)),s.def.color,2.3);reaction(`${s.def.name.toUpperCase()} BOUND`,s.def.gift,1);toast(`${s.def.name}: ${s.def.gift}`);audio.chord();}
+    });
+    if(state.masteryDone.water&&state.health<100)state.health=clamp(state.health+dt*.7,0,100);
+  }
   function spawnSteam(pos,vel){for(let i=0;i<3;i++)world.steam.spawn(pos,new THREE.Vector3(vel.x*.15+rand(-1,1),rand(1.8,4.2),vel.z*.15+rand(-1,1)),rand(2,4));}
 
   function updateMachines(dt){
@@ -377,26 +413,30 @@
   }
   function easeInOut(t){return t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;}
 
-  function wakeKeeper(){state.keeperAwake=true;keeper.visible=true;keeper.position.set(0,0,-41);state.checkpoint.set(0,0,-20);toast('THE KEEPER OF THE GLASS');camera.userData.shake=.7;audio.boss();}
+  function wakeKeeper(){state.keeperAwake=true;keeper.visible=true;keeper.position.set(0,0,ARENA.keeperZ);state.checkpoint.set(0,0,-34);toast('THE KEEPER OF THE GLASS');camera.userData.shake=.7;audio.boss();}
   function updateKeeper(dt){
     if(!state.keeperAwake||state.ended)return;state.keeperWet=Math.max(0,state.keeperWet-dt*.18);state.keeperHeat=Math.max(0,state.keeperHeat-dt*.2);state.keeperMud=Math.max(0,state.keeperMud-dt*.16);state.keeperStagger=Math.max(0,state.keeperStagger-dt);
+    if(state.keeperHealth<=50&&state.keeperPhase===1){state.keeperPhase=2;keeper.userData.nova=1.2;keeper.scale.setScalar(1.12);keeper.userData.eyeMat.emissive.setHex(0xff6a3d);impactBurst(keeper.position.clone().add(new THREE.Vector3(0,3,0)),0xffd678,3);reaction('TEMPEST FORM','The broken shell releases the storm within',1.5);toast('Phase II: dash through the radial fractures');audio.boss();}
     if(input.freeCam)return;
     const d=dist2(keeper.position,player.position);keeper.userData.attack=(keeper.userData.attack||1.8)-dt;
     if(state.keeperStagger<=0){keeper.rotation.y=Math.atan2(player.position.x-keeper.position.x,player.position.z-keeper.position.z);if(d>8)keeper.position.addScaledVector(tempV.copy(player.position).sub(keeper.position).setY(0).normalize(),dt*(state.keeperMud>0?1.1:2.15));}
     keeper.position.y=Math.sin(state.time*2.3)*.09;keeper.userData.cracks.material.opacity=.28+(1-state.keeperHealth/100)*.7;
     keeper.userData.coreMat.emissive.setHex(state.keeperWet>0?0x0a5c73:state.keeperHeat>0?0x6b1b08:0x173c3b);keeper.userData.eyeMat.emissiveIntensity=2+Math.sin(state.time*5)*.8;
     if(keeper.userData.attack<=0&&d<28){keeper.userData.attack=rand(1.7,2.7);launchEnemyVolley();}
+    if(state.keeperPhase===2){keeper.userData.nova=(keeper.userData.nova||4)-dt;if(keeper.userData.nova<=0){launchShockwave();keeper.userData.nova=5.2;}}
     if(d<3.1){hurtPlayer(dt*11);keeper.position.addScaledVector(tempV.copy(keeper.position).sub(player.position).setY(0).normalize(),dt*2);}
     for(let i=world.enemies.length-1;i>=0;i--){const e=world.enemies[i];e.life-=dt;e.v.y-=1.4*dt;e.p.addScaledVector(e.v,dt);e.mesh.position.copy(e.p);e.mesh.rotation.x+=dt*6;e.mesh.rotation.z+=dt*4;if(e.p.distanceToSquared(player.position.clone().add(new THREE.Vector3(0,1.5,0)))<1.5){hurtPlayer(12);e.life=0;}if(e.life<=0){scene.remove(e.mesh);e.mesh.geometry.dispose();world.enemies.splice(i,1);}}
   }
-  function launchEnemyVolley(){const n=state.keeperHealth<50?5:3,origin=keeper.position.clone().add(new THREE.Vector3(0,4,0));for(let i=0;i<n;i++){const target=player.position.clone().add(new THREE.Vector3(rand(-2,2),1,rand(-2,2))),v=target.sub(origin).normalize().multiplyScalar(rand(8,11));v.y+=rand(.5,2);const m=new THREE.Mesh(new THREE.OctahedronGeometry(.28),new THREE.MeshStandardMaterial({color:0xff5847,emissive:0xff2010,emissiveIntensity:2}));m.position.copy(origin);m.castShadow=true;scene.add(m);world.enemies.push({mesh:m,p:origin.clone(),v,life:4});}audio.enemy();}
+  function enemyShard(origin,v,life=4){const m=new THREE.Mesh(new THREE.OctahedronGeometry(.28),new THREE.MeshStandardMaterial({color:0xff5847,emissive:0xff2010,emissiveIntensity:2}));m.position.copy(origin);m.castShadow=true;scene.add(m);world.enemies.push({mesh:m,p:origin.clone(),v,life});}
+  function launchEnemyVolley(){const n=state.keeperPhase===2?5:3,origin=keeper.position.clone().add(new THREE.Vector3(0,4,0));for(let i=0;i<n;i++){const target=player.position.clone().add(new THREE.Vector3(rand(-2,2),1,rand(-2,2))),v=target.sub(origin).normalize().multiplyScalar(rand(8,11));v.y+=rand(.5,2);enemyShard(origin,v,4);}audio.enemy();}
+  function launchShockwave(){const origin=keeper.position.clone().add(new THREE.Vector3(0,1.2,0));for(let i=0;i<14;i++){const a=i/14*Math.PI*2;enemyShard(origin,new THREE.Vector3(Math.sin(a)*9,rand(.5,1.4),Math.cos(a)*9),5);}impactBurst(origin,0xff5847,3);camera.userData.shake=.5;audio.enemy();}
 
   function damageKeeper(amount,type){
     if(!state.keeperAwake||state.keeperStagger<-.1)return;
-    let mult=1;if(type==='earth'&&state.keeperWet>.3){mult=2.2;state.keeperMud=2.6;reaction('HEAVY MUD','Wet ceramic yields to stone',.35);}if(type==='earth'&&state.keeperHeat>.35){mult=1.8;reaction('CLAY BREAK','Heat and impact split the shell',.35);}if(type==='air'&&state.keeperHeat>.4){mult=2.1;reaction('FIRESTORM','Air drives flame through every crack',.35);}
+    let mult=state.masteryDone.fire&&(type==='fire'||type==='thermal')?1.3:1;if(type==='earth'&&state.keeperWet>.3){mult*=2.2;state.keeperMud=2.6;reaction('HEAVY MUD','Wet ceramic yields to stone',.35);}if(type==='earth'&&state.keeperHeat>.35){mult*=1.8;reaction('CLAY BREAK','Heat and impact split the shell',.35);}if(type==='air'&&state.keeperHeat>.4){mult*=2.1;reaction('FIRESTORM','Air drives flame through every crack',.35);}
     state.keeperHealth=clamp(state.keeperHealth-amount*mult,0,100);if(amount*mult>2){camera.userData.shake=Math.min(.5,(camera.userData.shake||0)+.08);impactBurst(keeper.position.clone().add(new THREE.Vector3(rand(-1,1),rand(1.5,5.5),rand(-1,1))),ELEMENTS[type==='thermal'?'fire':type]?.color||0xffffff,clamp(amount*.08,.45,1.4));}if(state.keeperHealth<=0)finishGame();
   }
-  function hurtPlayer(amount){if(state.ended)return;state.health=clamp(state.health-amount,0,100);UI.damage.classList.add('hit');setTimeout(()=>UI.damage.classList.remove('hit'),100);audio.hurt();if(state.health<=0){state.health=100;state.energy=100;player.position.copy(state.checkpoint);world.enemies.forEach(e=>scene.remove(e.mesh));world.enemies.length=0;toast('The courtyard gathers you back together.');}}
+  function hurtPlayer(amount){if(state.ended)return;amount*=state.masteryDone.earth?.72:1;state.health=clamp(state.health-amount,0,100);UI.damage.classList.add('hit');setTimeout(()=>UI.damage.classList.remove('hit'),100);audio.hurt();if(state.health<=0){state.health=100;state.energy=state.maxEnergy;player.position.copy(state.checkpoint);world.enemies.forEach(e=>scene.remove(e.mesh));world.enemies.length=0;toast('The courtyard gathers you back together.');}}
 
   let reactionLock=0;
   function reaction(title,sub,minGap=.5){if(reactionLock>0)return;reactionLock=minGap;state.combos++;UI.combo.querySelector('strong').textContent=title;UI.combo.querySelector('span').textContent=sub.toUpperCase();UI.combo.classList.remove('combo-show');void UI.combo.offsetWidth;UI.combo.classList.add('combo-show');audio.reaction();}
@@ -410,10 +450,11 @@
   function updateHUD(){
     const vals=[state.wheel,state.heat,state.pressure,100-state.keeperHealth],ids=['water','fire','steam','keeper'];ids.forEach((id,i)=>{$(`#${id}-progress`).style.width=`${vals[i]}%`;const out=$(`#${id}-value`);out.textContent=id==='keeper'&&!state.keeperAwake?'LOCKED':`${Math.round(vals[i])}%`;const row=$(`.quest-row[data-quest=${id}]`);row.classList.toggle('active',i===state.objective);row.classList.toggle('done',vals[i]>=99.5);});
     const objectives=['Wake the water wheel','Kindle the eastern furnace','Pressurize the north gate','Break the Keeper with compound reactions'];UI.objective.textContent=objectives[Math.min(3,state.objective)];
-    UI.health.style.width=`${state.health}%`;UI.healthValue.textContent=Math.ceil(state.health);UI.focus.style.width=`${state.energy}%`;UI.focusValue.textContent=Math.ceil(state.energy);reactionLock=Math.max(0,reactionLock-.05);
+    UI.health.style.width=`${state.health}%`;UI.healthValue.textContent=Math.ceil(state.health);UI.focus.style.width=`${state.energy/state.maxEnergy*100}%`;UI.focusValue.textContent=Math.ceil(state.energy);reactionLock=Math.max(0,reactionLock-.05);
+    SHRINE_DEFS.forEach(def=>{const row=$(`[data-mastery=${def.key}]`),value=state.masteries[def.key];row.querySelector('i').style.width=`${value}%`;row.querySelector('output').textContent=`${Math.round(value)}%`;row.classList.toggle('done',state.masteryDone[def.key]);});
   }
 
-  function simulate(dt){state.time+=dt;if(input.freeCam)updateFreeCamera(dt);else updatePlayer(dt);updateParticles(dt);updateMachines(dt);updateKeeper(dt);if(!input.freeCam)updateCamera(dt);updateVfx(dt);if(state.time-state.lastSave>12){state.lastSave=state.time;save();}}
+  function simulate(dt){state.time+=dt;if(input.freeCam)updateFreeCamera(dt);else updatePlayer(dt);updateParticles(dt);updateShrines(dt);updateMachines(dt);updateKeeper(dt);if(!input.freeCam)updateCamera(dt);updateVfx(dt);if(state.time-state.lastSave>12){state.lastSave=state.time;save();}}
   let accumulator=0,last=performance.now();
   function frame(now){requestAnimationFrame(frame);if(!renderer)return;const raw=Math.min(.05,(now-last)/1000);last=now;if(state.running&&!state.paused&&!state.ended){accumulator+=raw;while(accumulator>=1/60){simulate(1/60);accumulator-=1/60;}updateHUD();}else if(player&&!input.freeCam)updateCamera(raw);renderer.render(scene,camera);}
 

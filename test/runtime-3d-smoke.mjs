@@ -8,7 +8,7 @@ const css = read('stormglass-3d.css');
 const game = read('stormglass-3d.js');
 const worker = read('dist/server/index.js');
 
-for (const id of ['world', 'enter', 'quest', 'elements', 'vitals', 'pause', 'ending']) {
+for (const id of ['world', 'enter', 'quest', 'mastery', 'elements', 'vitals', 'pause', 'ending']) {
   assert.match(html, new RegExp(`id="${id}"`), `3D shell must include #${id}`);
 }
 for (const asset of ['stormglass-3d.css', 'lib/three.min.js', 'stormglass-3d.js']) {
@@ -21,6 +21,22 @@ for (const system of ['world.water', 'world.fire', 'world.steam', 'world.air', '
 for (const reaction of ['THERMAL SHOCK', 'HEAVY MUD', 'CLAY BREAK', 'FIRESTORM']) {
   assert.match(game, new RegExp(reaction), `keeper must support ${reaction}`);
 }
+for (const mastery of ['Deepwell', 'Emberheart', 'Skybreath', 'Stoneblood']) {
+  assert.match(html + game, new RegExp(mastery), `elemental mastery content must include ${mastery}`);
+}
+const arenaMatch = game.match(/const ARENA = \{ minX:([-\d.]+), maxX:([-\d.]+), minZ:([-\d.]+), maxZ:([-\d.]+), gateZ:([-\d.]+), keeperZ:([-\d.]+) \}/);
+assert.ok(arenaMatch, 'arena bounds should have one authoritative definition');
+const [, minX, maxX, minZ, maxZ, gateZ, keeperZ] = arenaMatch.map(Number);
+assert.ok(minX < maxX && minZ < maxZ, 'arena bounds must describe positive playable space');
+assert.ok(keeperZ >= minZ + 2 && keeperZ <= maxZ - 2, 'Keeper must stay inside aimable arena bounds');
+assert.ok(keeperZ < gateZ, 'Keeper must be staged beyond the north gate');
+assert.match(game, /PlaneGeometry\(90,108/, 'ground mesh must physically cover the expanded boss arena');
+assert.match(game, /tempV\.z=clamp\(tempV\.z,ARENA\.minZ\+2,ARENA\.maxZ-2\)/, 'aiming must cover the authoritative arena');
+assert.match(game, /player\.position\.z=clamp\([^;]+ARENA\.minZ\+4/, 'player must be able to enter the boss arena');
+assert.match(game, /function updateShrines/, 'physical elemental shrine progression must update');
+assert.match(game, /state\.keeperPhase===2/, 'Keeper must have a second combat phase');
+assert.match(game, /function launchShockwave/, 'Tempest phase must add a radial attack');
+assert.match(game, /world\.beacon/, 'objective guidance beacon must be present');
 assert.match(game, /new THREE\.InstancedMesh/, 'earth debris should use GPU instancing');
 assert.match(game, /THREE\.DynamicDrawUsage/, 'particle buffers should update on the GPU');
 assert.match(game, /shadowMap\.enabled=true/, 'real-time shadows should be enabled');
