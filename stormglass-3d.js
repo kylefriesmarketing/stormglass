@@ -1,0 +1,401 @@
+(() => {
+  'use strict';
+
+  const $ = (s) => document.querySelector(s);
+  const $$ = (s) => [...document.querySelectorAll(s)];
+  const canvas = $('#world');
+  const UI = {
+    boot: $('#boot'), enter: $('#enter'), loadFill: $('#load-fill'), loadLabel: $('#load-label'),
+    topbar: $('#topbar'), quest: $('#quest'), elements: $('#elements'), vitals: $('#vitals'),
+    reticle: $('#reticle'), castReadout: $('#cast-readout'), objective: $('#objective strong'),
+    castName: $('#cast-name'), castHint: $('#cast-hint'), health: $('#health-fill'), healthValue: $('#health-value'),
+    focus: $('#focus-fill'), focusValue: $('#focus-value'), toast: $('#toast'), combo: $('#combo'), damage: $('#damage-flash'),
+    tutorial: $('#tutorial'), pause: $('#pause'), ending: $('#ending'), fallback: $('#fallback')
+  };
+
+  const ELEMENTS = {
+    water: { color: 0x55d9ff, name: 'WATER', hint: 'CONDUCT THE CURRENT' },
+    fire: { color: 0xff6a3d, name: 'FIRE', hint: 'FEED THE FLAME' },
+    air: { color: 0xc6fff1, name: 'AIR', hint: 'BEND THE FLOW' },
+    earth: { color: 0xd2a861, name: 'EARTH', hint: 'GIVE FORCE A BODY' }
+  };
+  const SAVE_KEY = 'stormglass-save';
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const dist2 = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+  const tempV = new THREE.Vector3();
+  const tempV2 = new THREE.Vector3();
+  const dummy = new THREE.Object3D();
+
+  let renderer, scene, camera, clock, groundPlane, player, keeper, wheel, furnace, gate, gateGlow;
+  let furnaceLight, playerLight, moonLight, earthField;
+  const world = { water: null, fire: null, smoke: null, steam: null, air: null, sparks: null, enemies: [], ruins: [] };
+  const input = { keys: {}, cast: false, focus: false, focusCharge: 0, yaw: 0, pitch: -0.22, pointerLocked: false };
+  const state = {
+    running: false, paused: false, ended: false, time: 0, selected: 'water', health: 100, energy: 100,
+    wheel: 0, heat: 0, pressure: 0, keeperHealth: 100, keeperWet: 0, keeperHeat: 0, keeperMud: 0,
+    keeperStagger: 0, keeperAwake: false, gateOpen: 0, combos: 0, casts: 0, lastSave: 0, toastTimer: 0,
+    objective: 0, tutorialSeen: false, checkpoint: new THREE.Vector3(0, 0, 27), muted: false
+  };
+
+  function makeNoiseTexture(kind, base, accent, size = 128) {
+    const c = document.createElement('canvas'); c.width = c.height = size;
+    const x = c.getContext('2d');
+    x.fillStyle = base; x.fillRect(0, 0, size, size);
+    if (kind === 'stone') {
+      for (let y = 0; y < size; y += 24) for (let xx = -24; xx < size; xx += 40) {
+        const off = (y / 24) % 2 ? 20 : 0;
+        x.fillStyle = `rgba(255,255,255,${rand(.018,.055)})`; x.fillRect(xx + off + 1, y + 1, 37, 21);
+        x.strokeStyle = 'rgba(0,0,0,.2)'; x.strokeRect(xx + off, y, 39, 23);
+      }
+    } else if (kind === 'wood') {
+      for (let i = 0; i < 32; i++) { x.strokeStyle = `rgba(39,20,10,${rand(.08,.3)})`; x.lineWidth = rand(.5,2); x.beginPath(); x.moveTo(0, rand(0,size)); x.bezierCurveTo(35,rand(0,size),85,rand(0,size),size,rand(0,size)); x.stroke(); }
+    } else if (kind === 'soil') {
+      for (let i = 0; i < 850; i++) { const a=rand(.03,.18); x.fillStyle = Math.random()>.5?`rgba(255,220,160,${a})`:`rgba(0,0,0,${a})`; const r=rand(.3,1.7); x.fillRect(rand(0,size),rand(0,size),r,r); }
+    } else if (kind === 'ceramic') {
+      for (let i=0;i<18;i++){x.strokeStyle=`rgba(109,181,177,${rand(.06,.2)})`;x.lineWidth=rand(1,3);x.beginPath();x.arc(rand(0,size),rand(0,size),rand(6,40),0,Math.PI*2);x.stroke();}
+    }
+    for (let i = 0; i < size * 2; i++) { x.fillStyle = accent; x.globalAlpha = rand(.015,.08); x.fillRect(rand(0,size),rand(0,size),1,1); }
+    x.globalAlpha = 1;
+    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; return t;
+  }
+
+  function makeParticleTexture(core, edge = 'rgba(255,255,255,0)') {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const x = c.getContext('2d'), g = x.createRadialGradient(32,32,0,32,32,32);
+    g.addColorStop(0, '#fff'); g.addColorStop(.16, core); g.addColorStop(.55, core); g.addColorStop(1, edge);
+    x.fillStyle = g; x.fillRect(0,0,64,64); return new THREE.CanvasTexture(c);
+  }
+
+  class ParticleField {
+    constructor(max, color, size, texture, opacity = 1, blending = THREE.AdditiveBlending) {
+      this.max = max; this.items = Array.from({length:max}, () => ({ alive:false, p:new THREE.Vector3(), v:new THREE.Vector3(), life:0, age:0, seed:Math.random()*100 }));
+      this.positions = new Float32Array(max * 3); this.positions.fill(9999);
+      this.geometry = new THREE.BufferGeometry(); this.geometry.setAttribute('position', new THREE.BufferAttribute(this.positions, 3).setUsage(THREE.DynamicDrawUsage));
+      this.material = new THREE.PointsMaterial({ color, size, map:texture, transparent:true, opacity, depthWrite:false, blending, sizeAttenuation:true });
+      this.points = new THREE.Points(this.geometry, this.material); this.points.frustumCulled = false; scene.add(this.points); this.cursor = 0;
+    }
+    spawn(pos, vel, life = 2) {
+      let p = this.items[this.cursor++ % this.max]; p.alive=true; p.p.copy(pos); p.v.copy(vel); p.life=life; p.age=0; p.seed=Math.random()*100; return p;
+    }
+    update(dt, fn) {
+      const a = this.positions;
+      for (let i=0;i<this.max;i++) {
+        const p=this.items[i];
+        if (p.alive) { p.age += dt; p.life -= dt; if (p.life <= 0 || !fn(p,dt)) p.alive=false; }
+        const j=i*3; if(p.alive){a[j]=p.p.x;a[j+1]=p.p.y;a[j+2]=p.p.z;}else{a[j]=9999;a[j+1]=9999;a[j+2]=9999;}
+      }
+      this.geometry.attributes.position.needsUpdate=true;
+    }
+    clear(){this.items.forEach(p=>p.alive=false);}
+    countNear(pos, radius){let n=0;const r2=radius*radius;for(const p of this.items)if(p.alive&&p.p.distanceToSquared(pos)<r2)n++;return n;}
+  }
+
+  class EarthField {
+    constructor(max, material) {
+      this.max=max; this.items=Array.from({length:max},()=>({alive:false,p:new THREE.Vector3(),v:new THREE.Vector3(),life:0,spin:new THREE.Vector3(),scale:1}));
+      this.mesh=new THREE.InstancedMesh(new THREE.DodecahedronGeometry(.18,0),material,max); this.mesh.castShadow=true;this.mesh.receiveShadow=true;this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);scene.add(this.mesh);this.cursor=0;
+    }
+    spawn(pos,vel,life=3,scale=1){const p=this.items[this.cursor++%this.max];p.alive=true;p.p.copy(pos);p.v.copy(vel);p.life=life;p.scale=scale;p.spin.set(rand(-5,5),rand(-5,5),rand(-5,5));return p;}
+    update(dt){for(let i=0;i<this.max;i++){const p=this.items[i];if(p.alive){p.life-=dt;p.v.y-=12*dt;p.p.addScaledVector(p.v,dt);if(p.p.y<.16){p.p.y=.16;p.v.y=Math.abs(p.v.y)*.28;p.v.x*=.72;p.v.z*=.72;if(p.v.lengthSq()<.18)p.life-=dt*4;}if(state.keeperAwake&&keeper&&p.p.distanceToSquared(keeper.position)<4.3){damageKeeper(4.5*p.scale,'earth');p.alive=false;}if(p.life<=0)p.alive=false;}dummy.position.set(p.alive?p.p.x:9999,p.alive?p.p.y:9999,p.alive?p.p.z:9999);dummy.rotation.x+=p.spin.x*dt;dummy.rotation.y+=p.spin.y*dt;dummy.rotation.z+=p.spin.z*dt;dummy.scale.setScalar(p.scale);dummy.updateMatrix();this.mesh.setMatrixAt(i,dummy.matrix);}this.mesh.instanceMatrix.needsUpdate=true;}
+    clear(){this.items.forEach(p=>p.alive=false);}
+  }
+
+  function mat(opts){return new THREE.MeshStandardMaterial(opts);}
+  function mesh(geo, material, x,y,z, cast=true, receive=true){const m=new THREE.Mesh(geo,material);m.position.set(x,y,z);m.castShadow=cast;m.receiveShadow=receive;scene.add(m);return m;}
+  function box(w,h,d,material,x,y,z){return mesh(new THREE.BoxGeometry(w,h,d),material,x,y,z);}
+
+  function buildWorld() {
+    const stoneTex=makeNoiseTexture('stone','#263b3d','rgba(174,218,207,.32)');stoneTex.repeat.set(10,8);
+    const soilTex=makeNoiseTexture('soil','#26362f','rgba(154,186,128,.3)');soilTex.repeat.set(14,11);
+    const woodTex=makeNoiseTexture('wood','#4b3021','rgba(211,154,87,.22)');woodTex.repeat.set(3,5);
+    const ceramicTex=makeNoiseTexture('ceramic','#607f7c','rgba(192,246,230,.24)');ceramicTex.repeat.set(3,3);
+    const stone=mat({map:stoneTex,color:0x879390,roughness:.86,metalness:.03});
+    const soil=mat({map:soilTex,color:0x79877b,roughness:1});
+    const wood=mat({map:woodTex,color:0x9a7250,roughness:.75,metalness:.05});
+    const metal=mat({color:0x627474,roughness:.32,metalness:.78});
+    const bronze=mat({color:0x8d6238,roughness:.38,metalness:.7});
+    const ceramic=mat({map:ceramicTex,color:0xb1cec5,roughness:.38,metalness:.08});
+    world.materials={stone,soil,wood,metal,bronze,ceramic};
+
+    groundPlane=mesh(new THREE.PlaneGeometry(90,72,20,16),soil,0,0,0,false,true);groundPlane.rotation.x=-Math.PI/2;
+    const under=mesh(new THREE.PlaneGeometry(120,100),mat({color:0x071012,roughness:1}),0,-.12,0,false,true);under.rotation.x=-Math.PI/2;
+    // Broken outer walls and an ancient central causeway.
+    for(let z=-31;z<=31;z+=8){const h=rand(2.8,6.8);box(rand(2.7,5),h,2.1,stone,-43,h/2,z).rotation.y=rand(-.08,.08);box(rand(2.7,5),h,2.1,stone,43,h/2,z).rotation.y=rand(-.08,.08);}
+    for(let x=-38;x<=38;x+=8){if(Math.abs(x)<7)continue;const h=rand(2.4,5.4);box(rand(3.2,6),h,2,stone,x,h/2,-34).rotation.y=rand(-.06,.06);}
+    for(let x=-40;x<=40;x+=10){const b=box(rand(2,5),rand(.25,.7),rand(1.5,4),stone,x,.15,rand(-26,30));b.rotation.y=rand(0,Math.PI);}
+    for(const p of [[-31,-19],[31,-19],[-29,14],[29,14],[-12,-18],[12,-18]]){
+      const col=mesh(new THREE.CylinderGeometry(1.05,1.35,rand(4,8),12),stone,p[0],2.5,p[1]);world.ruins.push(col);
+      const cap=box(2.8,.5,2.8,stone,p[0],5,p[1]);cap.rotation.y=Math.PI/4;
+    }
+    // Water channels.
+    const waterMat=mat({color:0x2a99b9,roughness:.1,metalness:.15,transparent:true,opacity:.48,emissive:0x0a536a,emissiveIntensity:.25});
+    const channel=mesh(new THREE.PlaneGeometry(5,38),waterMat,-20,.035,10,false,false);channel.rotation.x=-Math.PI/2;
+    for(let z=-8;z<=28;z+=6){box(.45,.3,5.5,stone,-22.7,.06,z);box(.45,.3,5.5,stone,-17.3,.06,z);}
+    // The western wheel.
+    wheel=new THREE.Group();wheel.position.set(-20,3.4,-8);scene.add(wheel);
+    const rim=new THREE.Mesh(new THREE.TorusGeometry(3.25,.25,10,30),wood);rim.castShadow=true;wheel.add(rim);
+    const hub=new THREE.Mesh(new THREE.CylinderGeometry(.48,.48,1.2,14),bronze);hub.rotation.x=Math.PI/2;hub.castShadow=true;wheel.add(hub);
+    for(let i=0;i<10;i++){const a=i*Math.PI*2/10;const spoke=new THREE.Mesh(new THREE.BoxGeometry(.18,3,.2),wood);spoke.position.set(Math.sin(a)*1.5,Math.cos(a)*1.5,0);spoke.rotation.z=-a;spoke.castShadow=true;wheel.add(spoke);const paddle=new THREE.Mesh(new THREE.BoxGeometry(1.45,.38,.62),wood);paddle.position.set(Math.sin(a)*3.35,Math.cos(a)*3.35,0);paddle.rotation.z=-a;paddle.castShadow=true;wheel.add(paddle);}
+    box(8,.8,3,stone,-20,.4,-8);box(1,5,2,stone,-24,2.5,-8);box(1,5,2,stone,-16,2.5,-8);
+
+    // The eastern furnace.
+    furnace=new THREE.Group();furnace.position.set(20,0,-8);scene.add(furnace);
+    const body=new THREE.Mesh(new THREE.CylinderGeometry(3.3,4,5.8,12,1,false,0,Math.PI*2),stone);body.position.y=2.9;body.castShadow=true;body.receiveShadow=true;furnace.add(body);
+    const mouth=new THREE.Mesh(new THREE.CircleGeometry(1.55,24),mat({color:0x140b08,emissive:0x441307,emissiveIntensity:1}));mouth.position.set(0,2.25,3.02);furnace.add(mouth);furnace.userData.mouth=mouth;
+    for(let i=0;i<4;i++){const ring=new THREE.Mesh(new THREE.TorusGeometry(3.5+i*.08,.15,8,24),bronze);ring.position.y=1.4+i*1.05;ring.rotation.x=Math.PI/2;furnace.add(ring);}
+    const chimney=new THREE.Mesh(new THREE.CylinderGeometry(1.25,1.7,3.5,10),metal);chimney.position.y=7.3;chimney.castShadow=true;furnace.add(chimney);
+    furnaceLight=new THREE.PointLight(0xff5c2a,0,18,2);furnaceLight.position.set(20,3,-5);scene.add(furnaceLight);
+
+    // Pressure pipes and north gate.
+    const pipeMat=bronze;
+    for(const x of [-3.6,3.6]){const pipe=new THREE.Mesh(new THREE.CylinderGeometry(.35,.35,14,10),pipeMat);pipe.position.set(x,7,-27);pipe.castShadow=true;scene.add(pipe);}
+    gate=new THREE.Group();gate.position.set(0,0,-29.7);scene.add(gate);
+    const slab=box(9,10,1.1,stone,0,5,-29.7);scene.remove(slab);gate.add(slab);slab.position.set(0,5,0);
+    for(let x=-3.3;x<=3.3;x+=1.1){const bar=new THREE.Mesh(new THREE.BoxGeometry(.18,9,.4),metal);bar.position.set(x,4.5,.65);gate.add(bar);}for(let y=1;y<=8;y+=2){const bar=new THREE.Mesh(new THREE.BoxGeometry(7.4,.18,.4),metal);bar.position.set(0,y,.65);gate.add(bar);}
+    const arch=new THREE.Mesh(new THREE.TorusGeometry(6,.9,10,32,Math.PI),stone);arch.position.set(0,8.5,0);arch.rotation.z=Math.PI;gate.add(arch);
+    gateGlow=new THREE.PointLight(0x73ffe4,0,18,2);gateGlow.position.set(0,5,-26);scene.add(gateGlow);
+    // Pressure bowl where steam is collected.
+    const bowl=new THREE.Mesh(new THREE.TorusGeometry(2.2,.28,9,24),bronze);bowl.position.set(0,1.5,-24);bowl.rotation.x=Math.PI/2;scene.add(bowl);
+    const bowlDisk=new THREE.Mesh(new THREE.CircleGeometry(2.15,24),mat({color:0x163c3f,emissive:0x0f6f71,emissiveIntensity:.2,transparent:true,opacity:.75}));bowlDisk.position.set(0,1.5,-24);bowlDisk.rotation.x=-Math.PI/2;scene.add(bowlDisk);world.bowl=bowlDisk;
+
+    buildPlayer(ceramic,wood,metal);
+    buildKeeper(ceramic,bronze,stone);
+    buildParticles(stone);
+  }
+
+  function buildPlayer(ceramic,wood,metal){
+    player=new THREE.Group();player.position.copy(state.checkpoint);scene.add(player);
+    const robe=mat({color:0x173f49,roughness:.7,emissive:0x08272e,emissiveIntensity:.45});
+    const trim=mat({color:0x86bcb0,roughness:.55,metalness:.18});
+    const body=new THREE.Mesh(new THREE.CylinderGeometry(.62,.98,2.3,10),robe);body.position.y=1.4;body.castShadow=true;player.add(body);
+    const head=new THREE.Mesh(new THREE.SphereGeometry(.46,16,12),ceramic);head.position.y=2.95;head.castShadow=true;player.add(head);
+    const hat=new THREE.Mesh(new THREE.ConeGeometry(.85,1.75,10),robe);hat.position.set(.15,4,0);hat.rotation.z=-.14;hat.castShadow=true;player.add(hat);
+    const brim=new THREE.Mesh(new THREE.CylinderGeometry(1.05,1.05,.14,16),trim);brim.position.y=3.35;brim.castShadow=true;player.add(brim);
+    const staff=new THREE.Mesh(new THREE.CylinderGeometry(.07,.1,3.2,8),wood);staff.position.set(.78,1.8,.15);staff.rotation.z=-.18;staff.castShadow=true;player.add(staff);player.userData.staff=staff;
+    const crystal=new THREE.Mesh(new THREE.OctahedronGeometry(.22),mat({color:0x9cebe0,emissive:0x4af1d8,emissiveIntensity:1.8,roughness:.2}));crystal.position.set(1.05,3.35,.15);player.add(crystal);player.userData.crystal=crystal;
+    playerLight=new THREE.PointLight(0x73e8da,1.1,8,2);playerLight.position.set(0,3,0);player.add(playerLight);
+  }
+
+  function buildKeeper(ceramic,bronze,stone){
+    keeper=new THREE.Group();keeper.position.set(0,0,-40);scene.add(keeper);
+    const core=mat({color:0xb5d5cd,map:world.materials.ceramic.map,roughness:.35,metalness:.1,emissive:0x173c3b,emissiveIntensity:.3});
+    const torso=new THREE.Mesh(new THREE.CylinderGeometry(1.6,2.15,4.4,10),core);torso.position.y=3.2;torso.castShadow=true;keeper.add(torso);keeper.userData.coreMat=core;
+    const head=new THREE.Mesh(new THREE.DodecahedronGeometry(1.45,1),core);head.position.y=6.1;head.castShadow=true;keeper.add(head);
+    for(const side of [-1,1]){const arm=new THREE.Mesh(new THREE.CylinderGeometry(.38,.56,4.4,8),core);arm.position.set(side*2.25,3.4,0);arm.rotation.z=side*.45;arm.castShadow=true;keeper.add(arm);}
+    const crown=new THREE.Mesh(new THREE.TorusGeometry(1.65,.22,8,10),bronze);crown.position.y=7.6;crown.rotation.x=Math.PI/2;keeper.add(crown);
+    const eyeMat=mat({color:0x152423,emissive:0x66ffe8,emissiveIntensity:2.5});
+    for(const x of [-.48,.48]){const eye=new THREE.Mesh(new THREE.SphereGeometry(.15,10,8),eyeMat);eye.position.set(x,6.25,1.23);keeper.add(eye);}keeper.userData.eyeMat=eyeMat;
+    // Kintsugi-like crack lines.
+    const pts=[];for(let i=0;i<28;i++){const a=rand(0,Math.PI*2),y=rand(1.5,6.5),r=lerp(2,.9,y/7);pts.push(new THREE.Vector3(Math.cos(a)*r,y,Math.sin(a)*r),new THREE.Vector3(Math.cos(a+.24)*r*.9,y+rand(.2,.65),Math.sin(a+.24)*r*.9));}
+    const cracks=new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts),new THREE.LineBasicMaterial({color:0xe7b85c,transparent:true,opacity:.28}));keeper.add(cracks);keeper.userData.cracks=cracks;
+    keeper.visible=false;
+  }
+
+  function buildParticles(stone){
+    world.water=new ParticleField(900,0x5ad9ff,.38,makeParticleTexture('rgba(64,198,255,.8)'));
+    world.fire=new ParticleField(620,0xff6a28,.48,makeParticleTexture('rgba(255,92,20,.9)'));
+    world.smoke=new ParticleField(360,0x7d8588,.72,makeParticleTexture('rgba(100,110,114,.4)'),.38,THREE.NormalBlending);
+    world.steam=new ParticleField(650,0xd9fff6,.58,makeParticleTexture('rgba(225,255,249,.7)'),.58,THREE.NormalBlending);
+    world.air=new ParticleField(520,0xb8fff0,.32,makeParticleTexture('rgba(171,255,238,.45)'),.42,THREE.AdditiveBlending);
+    world.sparks=new ParticleField(340,0xffd678,.22,makeParticleTexture('rgba(255,211,93,.92)'));
+    earthField=new EarthField(170,stone);
+  }
+
+  function initScene(){
+    try {
+      renderer=new THREE.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'});
+    } catch(e){ UI.boot.classList.remove('active');UI.fallback.classList.add('active');return false; }
+    renderer.setPixelRatio(Math.min(devicePixelRatio,1.75));renderer.setSize(innerWidth,innerHeight,false);
+    renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.outputEncoding=THREE.sRGBEncoding;
+    renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;
+    scene=new THREE.Scene();scene.background=new THREE.Color(0x061219);scene.fog=new THREE.FogExp2(0x07161c,.015);
+    camera=new THREE.PerspectiveCamera(54,innerWidth/innerHeight,.1,180);camera.position.set(0,9,38);
+    scene.add(new THREE.HemisphereLight(0x7fb5c4,0x132117,1.15));
+    moonLight=new THREE.DirectionalLight(0xb5e5ee,2.1);moonLight.position.set(-22,32,18);moonLight.castShadow=true;moonLight.shadow.mapSize.set(2048,2048);moonLight.shadow.camera.left=-45;moonLight.shadow.camera.right=45;moonLight.shadow.camera.top=40;moonLight.shadow.camera.bottom=-40;moonLight.shadow.camera.near=1;moonLight.shadow.camera.far=90;moonLight.shadow.bias=-.00025;scene.add(moonLight);
+    const warm=new THREE.DirectionalLight(0xffbd78,.42);warm.position.set(28,13,-30);scene.add(warm);
+    buildWorld();clock=new THREE.Clock();resize();return true;
+  }
+
+  function resize(){if(!renderer)return;camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight,false);}
+
+  function bindInput(){
+    addEventListener('resize',resize);
+    addEventListener('keydown',e=>{input.keys[e.code]=true;if(/^Digit[1-4]$/.test(e.code))selectElement(['water','fire','air','earth'][+e.code.slice(-1)-1]);if(e.code==='Escape'&&state.running)setPaused(!state.paused);});
+    addEventListener('keyup',e=>input.keys[e.code]=false);
+    addEventListener('mousemove',e=>{if(document.pointerLockElement===canvas&&!state.paused){input.yaw-=e.movementX*.0022;input.pitch=clamp(input.pitch-e.movementY*.0017,-.68,.18);}});
+    canvas.addEventListener('mousedown',e=>{if(!state.running||state.paused)return;if(document.pointerLockElement!==canvas){canvas.requestPointerLock?.();return;}if(e.button===0)input.cast=true;if(e.button===2){input.focus=true;input.focusCharge=0;}});
+    addEventListener('mouseup',e=>{if(e.button===0)input.cast=false;if(e.button===2&&input.focus){releaseFocus();input.focus=false;}});
+    canvas.addEventListener('contextmenu',e=>e.preventDefault());
+    document.addEventListener('pointerlockchange',()=>{input.pointerLocked=document.pointerLockElement===canvas;if(state.running&&!state.paused&&!input.pointerLocked)setPaused(true);});
+    // Touch: drag to aim, second side controls remain tappable.
+    let touchId=null,touchLast=null;
+    canvas.addEventListener('pointerdown',e=>{if(e.pointerType==='touch'&&state.running&&!state.paused){touchId=e.pointerId;touchLast={x:e.clientX,y:e.clientY};input.cast=true;canvas.setPointerCapture(e.pointerId);}});
+    canvas.addEventListener('pointermove',e=>{if(e.pointerId===touchId&&touchLast){input.yaw-=(e.clientX-touchLast.x)*.008;input.pitch=clamp(input.pitch-(e.clientY-touchLast.y)*.006,-.68,.18);touchLast={x:e.clientX,y:e.clientY};}});
+    canvas.addEventListener('pointerup',e=>{if(e.pointerId===touchId){touchId=null;touchLast=null;input.cast=false;}});
+    $$('.element').forEach(b=>b.addEventListener('click',()=>selectElement(b.dataset.element)));
+    $('#enter').addEventListener('click',startGame);$('#pause-btn').addEventListener('click',()=>setPaused(true));$('#resume').addEventListener('click',()=>setPaused(false));
+    $('#restart').addEventListener('click',()=>location.reload());$('#again').addEventListener('click',()=>location.reload());
+    $('#sound-toggle').addEventListener('click',()=>{state.muted=!state.muted;$('#sound-toggle').textContent=`SOUND: ${state.muted?'OFF':'ON'}`;});
+    $('#tutorial-close').addEventListener('click',()=>{UI.tutorial.classList.add('hidden');state.tutorialSeen=true;save();});
+  }
+
+  function startGame(){
+    audio.init();UI.boot.classList.remove('active');[UI.topbar,UI.quest,UI.elements,UI.vitals,UI.reticle,UI.castReadout].forEach(x=>x.classList.remove('hidden'));
+    if(!state.tutorialSeen)UI.tutorial.classList.remove('hidden');state.running=true;state.paused=false;clock.start();canvas.requestPointerLock?.();toast('The courtyard remembers your footsteps.');audio.tone(220,.7,'sine',.06);updateHUD();
+  }
+
+  function setPaused(v){if(!state.running||state.ended)return;state.paused=v;input.cast=false;input.focus=false;UI.pause.classList.toggle('active',v);if(!v){clock.getDelta();canvas.requestPointerLock?.();}else document.exitPointerLock?.();}
+  function selectElement(name){if(!ELEMENTS[name])return;state.selected=name;$$('.element').forEach(b=>b.classList.toggle('active',b.dataset.element===name));UI.castName.textContent=ELEMENTS[name].name;UI.castHint.textContent=ELEMENTS[name].hint;UI.reticle.style.color=`#${ELEMENTS[name].color.toString(16).padStart(6,'0')}`;player?.userData.crystal?.material.color.setHex(ELEMENTS[name].color);player?.userData.crystal?.material.emissive.setHex(ELEMENTS[name].color);audio.tick(name);}
+
+  function aimPoint(){
+    const dir=new THREE.Vector3(0,0,-1).applyEuler(camera.rotation);const origin=camera.position;const t=(.12-origin.y)/dir.y;
+    if(t>0){tempV.copy(origin).addScaledVector(dir,t);tempV.x=clamp(tempV.x,-40,40);tempV.z=clamp(tempV.z,-32,31);return tempV;}
+    return tempV.copy(player.position).add(new THREE.Vector3(Math.sin(input.yaw)*-12,0,Math.cos(input.yaw)*-12));
+  }
+  function handPos(out=new THREE.Vector3()){return out.copy(player.position).add(new THREE.Vector3(.75,2.8,0).applyAxisAngle(new THREE.Vector3(0,1,0),player.rotation.y));}
+
+  function castElement(dt){
+    if(state.energy<1)return;const target=aimPoint().clone(),origin=handPos(),dir=target.clone().sub(origin).normalize(),boost=1+input.focusCharge*.65;
+    state.energy=Math.max(0,state.energy-dt*(state.selected==='earth'?9:6));state.casts+=dt;UI.reticle.classList.add('casting');
+    if(state.selected==='water'){
+      for(let i=0;i<Math.ceil(38*dt);i++){const v=dir.clone().multiplyScalar(rand(10,14)*boost);v.add(new THREE.Vector3(rand(-.8,.8),rand(-.3,1),rand(-.8,.8)));world.water.spawn(origin,v,rand(2.3,4.2));}
+      audio.loop('water');
+    }else if(state.selected==='fire'){
+      for(let i=0;i<Math.ceil(34*dt);i++){const v=dir.clone().multiplyScalar(rand(10,16)*boost);v.add(new THREE.Vector3(rand(-1,1),rand(-.3,1),rand(-1,1)));world.fire.spawn(origin,v,rand(.8,1.8));if(Math.random()<.16)world.sparks.spawn(origin,v.clone().multiplyScalar(1.2),rand(.4,.9));}
+      audio.loop('fire');
+    }else if(state.selected==='air'){
+      for(let i=0;i<Math.ceil(28*dt);i++){const along=rand(0,4),side=new THREE.Vector3(rand(-1.4,1.4),rand(-1,1),rand(-1.4,1.4));const p=origin.clone().addScaledVector(dir,along).add(side);world.air.spawn(p,dir.clone().multiplyScalar(rand(13,22)*boost).add(new THREE.Vector3(0,rand(-.2,.8),0)),rand(.45,1.05));}
+      applyAirForce(origin,target,dt*boost);audio.loop('air');
+    }else{
+      if(Math.random()<dt*13){const v=dir.clone().multiplyScalar(rand(12,17)*boost);v.y+=rand(2.5,5);earthField.spawn(origin,v,rand(2,4),rand(.75,1.35)*boost);audio.thump(.18);}
+    }
+  }
+
+  function applyAirForce(origin,target,power){
+    const dir=target.clone().sub(origin).normalize();for(const field of [world.water,world.fire,world.steam,world.smoke])for(const p of field.items)if(p.alive){const to=p.p.clone().sub(origin),along=to.dot(dir);if(along>0&&along<18&&to.clone().addScaledVector(dir,-along).length()<4.5){p.v.addScaledVector(dir,power*24);p.v.y+=power*2;}}
+    if(state.keeperAwake&&dist2(target,keeper.position)<5){state.keeperStagger=Math.max(state.keeperStagger,.35);damageKeeper(power*1.8,'air');}
+  }
+
+  function releaseFocus(){
+    if(input.focusCharge<.12||state.energy<8)return;const charge=input.focusCharge,target=aimPoint().clone(),origin=handPos(),dir=target.clone().sub(origin).normalize();state.energy=Math.max(0,state.energy-10*charge);
+    if(state.selected==='water'){for(let i=0;i<28*charge;i++)world.water.spawn(origin.clone().add(new THREE.Vector3(rand(-.3,.3),rand(-.3,.3),rand(-.3,.3))),dir.clone().multiplyScalar(rand(16,23)).add(new THREE.Vector3(rand(-1,1),rand(0,2),rand(-1,1))),rand(2,3.5));}
+    if(state.selected==='fire'){for(let i=0;i<30*charge;i++)world.fire.spawn(origin,dir.clone().multiplyScalar(rand(17,25)).add(new THREE.Vector3(rand(-2,2),rand(-1,2),rand(-2,2))),rand(.8,1.5));}
+    if(state.selected==='air'){applyAirForce(origin,target,charge*2.8);for(let i=0;i<45*charge;i++)world.air.spawn(origin.clone().addScaledVector(dir,rand(0,4)),dir.clone().multiplyScalar(rand(20,31)),rand(.5,1.2));}
+    if(state.selected==='earth'){for(let i=0;i<5+8*charge;i++){const v=dir.clone().multiplyScalar(rand(15,23));v.add(new THREE.Vector3(rand(-2,2),rand(2,6),rand(-2,2)));earthField.spawn(origin,v,3,rand(1,1.8));}}
+    audio.burst(state.selected,charge);camera.userData.shake=.3*charge;
+  }
+
+  function updatePlayer(dt){
+    const forward=new THREE.Vector3(-Math.sin(input.yaw),0,-Math.cos(input.yaw)),right=new THREE.Vector3(-forward.z,0,forward.x),move=new THREE.Vector3();
+    if(input.keys.KeyW||input.keys.ArrowUp)move.add(forward);if(input.keys.KeyS||input.keys.ArrowDown)move.sub(forward);if(input.keys.KeyD||input.keys.ArrowRight)move.add(right);if(input.keys.KeyA||input.keys.ArrowLeft)move.sub(right);
+    if(move.lengthSq()){move.normalize();const speed=(input.keys.ShiftLeft?8.5:5.8)*dt;player.position.addScaledVector(move,speed);player.rotation.y=Math.atan2(move.x,move.z);player.userData.walk=(player.userData.walk||0)+dt*11;player.position.y=Math.abs(Math.sin(player.userData.walk))*.055;}else{player.position.y=lerp(player.position.y,0,dt*10);const a=aimPoint();player.rotation.y=lerpAngle(player.rotation.y,Math.atan2(a.x-player.position.x,a.z-player.position.z),dt*4);}
+    player.position.x=clamp(player.position.x,-40.5,40.5);player.position.z=clamp(player.position.z,state.gateOpen>.8?-46:-26.5,31);
+    if(input.focus){input.focusCharge=clamp(input.focusCharge+dt*.75,0,1);state.energy=Math.max(0,state.energy-dt*2.5);}else input.focusCharge=Math.max(0,input.focusCharge-dt*3);
+    if(input.cast)castElement(dt);else{UI.reticle.classList.remove('casting');audio.stopLoop();}
+    if(!input.cast&&!input.focus)state.energy=clamp(state.energy+dt*10,0,100);
+    player.userData.staff.rotation.z=lerp(player.userData.staff.rotation.z,input.cast?-.72:-.18,dt*9);
+    player.userData.crystal.rotation.y+=dt*2.5;player.userData.crystal.scale.setScalar(1+Math.sin(state.time*5)*.08+input.focusCharge*.45);
+  }
+  function lerpAngle(a,b,t){let d=(b-a+Math.PI)%(Math.PI*2)-Math.PI;return a+d*clamp(t,0,1);}
+
+  function updateCamera(dt){
+    const distance=11,inputPitch=input.pitch;const offset=new THREE.Vector3(Math.sin(input.yaw)*distance,6.2-inputPitch*6,Math.cos(input.yaw)*distance);const desired=player.position.clone().add(offset);const shake=camera.userData.shake||0;if(shake>0){desired.x+=rand(-shake,shake);desired.y+=rand(-shake,shake);camera.userData.shake=Math.max(0,shake-dt*2.3);}camera.position.lerp(desired,1-Math.pow(.002,dt));const look=player.position.clone().add(new THREE.Vector3(0,2.1,0));look.add(new THREE.Vector3(-Math.sin(input.yaw)*-inputPitch*5,inputPitch*4,-Math.cos(input.yaw)*-inputPitch*5));camera.lookAt(look);
+  }
+
+  function updateParticles(dt){
+    const wheelPos=new THREE.Vector3(-20,3,-8),furnacePos=new THREE.Vector3(20,2.4,-5.2),gatePos=new THREE.Vector3(0,2,-24);
+    world.water.update(dt,(p,d)=>{
+      p.v.y-=9.5*d;p.v.x+=Math.sin(p.seed+p.age*3)*.3*d;p.p.addScaledVector(p.v,d);
+      if(p.p.y<.12){p.p.y=.12;p.v.y=Math.abs(p.v.y)*.22;p.v.x*=.94;p.v.z*=.94;p.life-=d*.5;}
+      if(p.p.distanceToSquared(wheelPos)<18){state.wheel=clamp(state.wheel+d*(1.1+Math.min(3,p.v.length()*.15)),0,100);p.v.z-=2*d;}
+      if(state.keeperAwake&&p.p.distanceToSquared(keeper.position.clone().add(new THREE.Vector3(0,3,0)))<8){state.keeperWet=clamp(state.keeperWet+d*2.4,0,5);damageKeeper(d*.38,'water');}
+      if(p.p.distanceToSquared(furnacePos)<14&&state.heat>8){spawnSteam(p.p,p.v);p.life=0;reaction('FLASH STEAM','Water becomes pressure',.18);}
+      return true;
+    });
+    world.fire.update(dt,(p,d)=>{
+      p.v.multiplyScalar(Math.pow(.78,d));p.v.y+=3.8*d;p.v.x+=Math.sin(p.seed+p.age*9)*2*d;p.p.addScaledVector(p.v,d);
+      if(Math.random()<d*2)world.smoke.spawn(p.p,p.v.clone().multiplyScalar(.12).add(new THREE.Vector3(0,.7,0)),rand(1.5,3));
+      if(p.p.distanceToSquared(furnacePos)<18){state.heat=clamp(state.heat+d*2.2,0,100);p.life+=d*.5;}
+      if(state.keeperAwake&&p.p.distanceToSquared(keeper.position.clone().add(new THREE.Vector3(0,3,0)))<10){if(state.keeperWet>.25){spawnSteam(p.p,p.v);state.keeperWet=Math.max(0,state.keeperWet-d*4);damageKeeper(d*6.2,'thermal');reaction('THERMAL SHOCK','Heat fractures soaked ceramic',.22);}else{state.keeperHeat=clamp(state.keeperHeat+d*2,0,5);damageKeeper(d*.7,'fire');}}
+      return p.p.y<14;
+    });
+    world.smoke.update(dt,(p,d)=>{p.v.y+=.38*d;p.v.x+=Math.sin(p.seed+p.age)*.18*d;p.v.multiplyScalar(Math.pow(.82,d));p.p.addScaledVector(p.v,d);return p.p.y<18;});
+    world.steam.update(dt,(p,d)=>{p.v.y+=1.15*d;p.v.x+=Math.sin(p.seed+p.age*2)*.9*d;p.v.z+=Math.cos(p.seed+p.age*1.7)*.5*d;p.v.multiplyScalar(Math.pow(.9,d));p.p.addScaledVector(p.v,d);if(p.p.distanceToSquared(gatePos)<28){state.pressure=clamp(state.pressure+d*1.42,0,100);p.life-=d*.35;}return p.p.y<16;});
+    world.air.update(dt,(p,d)=>{p.v.multiplyScalar(Math.pow(.72,d));p.p.addScaledVector(p.v,d);p.p.y+=Math.sin(p.seed+p.age*16)*d*.7;return true;});
+    world.sparks.update(dt,(p,d)=>{p.v.y-=5*d;p.p.addScaledVector(p.v,d);return p.p.y>0;});
+    earthField.update(dt);
+    // Hot furnace boils water routed through the nearby channel, producing a steady pressure source.
+    if(state.wheel>=100&&state.heat>35&&Math.random()<dt*(state.heat/7)){const p=new THREE.Vector3(rand(15,21),rand(.2,1),rand(-10,-5));spawnSteam(p,new THREE.Vector3(rand(-2,2),rand(2,5),rand(-4,-1)));}
+  }
+  function spawnSteam(pos,vel){for(let i=0;i<3;i++)world.steam.spawn(pos,new THREE.Vector3(vel.x*.15+rand(-1,1),rand(1.8,4.2),vel.z*.15+rand(-1,1)),rand(2,4));}
+
+  function updateMachines(dt){
+    const wheelTarget=state.wheel>0?.65+state.wheel*.02:0;wheel.rotation.z-=dt*wheelTarget;
+    state.heat=Math.max(0,state.heat-dt*(state.heat>=100?.05:.35));furnaceLight.intensity=lerp(furnaceLight.intensity,state.heat/100*5,dt*5);furnace.userData.mouth.material.emissiveIntensity=.4+state.heat/22;
+    const pulse=.7+Math.sin(state.time*5)*.25;gateGlow.intensity=state.pressure/100*3*pulse;world.bowl.material.emissiveIntensity=.2+state.pressure/18;
+    if(state.wheel>=100&&state.objective<1){state.objective=1;state.checkpoint.set(-20,0,-2);toast('The wheel turns. The old veins fill.');reaction('CURRENT RESTORED','The western mechanism wakes',1);audio.chord();save();}
+    if(state.heat>=99.5&&state.objective<2){state.objective=2;state.checkpoint.set(20,0,-2);toast('The furnace holds a white-hot heart.');reaction('FURNACE KINDLED','Water and flame may now become pressure',1);audio.chord();save();}
+    if(state.pressure>=99.5&&state.gateOpen<.01){state.objective=3;toast('Pressure finds the lock. Something wakes beyond.');reaction('PRESSURE RELEASE','The north seal is opening',1);audio.chord();save();}
+    if(state.objective>=3&&state.gateOpen<1){state.gateOpen=clamp(state.gateOpen+dt*.21,0,1);gate.position.y=easeInOut(state.gateOpen)*12;if(state.gateOpen>.58&&!state.keeperAwake)wakeKeeper();}
+  }
+  function easeInOut(t){return t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;}
+
+  function wakeKeeper(){state.keeperAwake=true;keeper.visible=true;keeper.position.set(0,0,-41);state.checkpoint.set(0,0,-20);toast('THE KEEPER OF THE GLASS');camera.userData.shake=.7;audio.boss();}
+  function updateKeeper(dt){
+    if(!state.keeperAwake||state.ended)return;state.keeperWet=Math.max(0,state.keeperWet-dt*.18);state.keeperHeat=Math.max(0,state.keeperHeat-dt*.2);state.keeperMud=Math.max(0,state.keeperMud-dt*.16);state.keeperStagger=Math.max(0,state.keeperStagger-dt);
+    const d=dist2(keeper.position,player.position);keeper.userData.attack=(keeper.userData.attack||1.8)-dt;
+    if(state.keeperStagger<=0){keeper.rotation.y=Math.atan2(player.position.x-keeper.position.x,player.position.z-keeper.position.z);if(d>8)keeper.position.addScaledVector(tempV.copy(player.position).sub(keeper.position).setY(0).normalize(),dt*(state.keeperMud>0?1.1:2.15));}
+    keeper.position.y=Math.sin(state.time*2.3)*.09;keeper.userData.cracks.material.opacity=.28+(1-state.keeperHealth/100)*.7;
+    keeper.userData.coreMat.emissive.setHex(state.keeperWet>0?0x0a5c73:state.keeperHeat>0?0x6b1b08:0x173c3b);keeper.userData.eyeMat.emissiveIntensity=2+Math.sin(state.time*5)*.8;
+    if(keeper.userData.attack<=0&&d<28){keeper.userData.attack=rand(1.7,2.7);launchEnemyVolley();}
+    if(d<3.1){hurtPlayer(dt*11);keeper.position.addScaledVector(tempV.copy(keeper.position).sub(player.position).setY(0).normalize(),dt*2);}
+    for(let i=world.enemies.length-1;i>=0;i--){const e=world.enemies[i];e.life-=dt;e.v.y-=1.4*dt;e.p.addScaledVector(e.v,dt);e.mesh.position.copy(e.p);e.mesh.rotation.x+=dt*6;e.mesh.rotation.z+=dt*4;if(e.p.distanceToSquared(player.position.clone().add(new THREE.Vector3(0,1.5,0)))<1.5){hurtPlayer(12);e.life=0;}if(e.life<=0){scene.remove(e.mesh);e.mesh.geometry.dispose();world.enemies.splice(i,1);}}
+  }
+  function launchEnemyVolley(){const n=state.keeperHealth<50?5:3,origin=keeper.position.clone().add(new THREE.Vector3(0,4,0));for(let i=0;i<n;i++){const target=player.position.clone().add(new THREE.Vector3(rand(-2,2),1,rand(-2,2))),v=target.sub(origin).normalize().multiplyScalar(rand(8,11));v.y+=rand(.5,2);const m=new THREE.Mesh(new THREE.OctahedronGeometry(.28),new THREE.MeshStandardMaterial({color:0xff5847,emissive:0xff2010,emissiveIntensity:2}));m.position.copy(origin);m.castShadow=true;scene.add(m);world.enemies.push({mesh:m,p:origin.clone(),v,life:4});}audio.enemy();}
+
+  function damageKeeper(amount,type){
+    if(!state.keeperAwake||state.keeperStagger<-.1)return;
+    let mult=1;if(type==='earth'&&state.keeperWet>.3){mult=2.2;state.keeperMud=2.6;reaction('HEAVY MUD','Wet ceramic yields to stone',.35);}if(type==='earth'&&state.keeperHeat>.35){mult=1.8;reaction('CLAY BREAK','Heat and impact split the shell',.35);}if(type==='air'&&state.keeperHeat>.4){mult=2.1;reaction('FIRESTORM','Air drives flame through every crack',.35);}
+    state.keeperHealth=clamp(state.keeperHealth-amount*mult,0,100);if(amount*mult>2)camera.userData.shake=Math.min(.5,(camera.userData.shake||0)+.08);if(state.keeperHealth<=0)finishGame();
+  }
+  function hurtPlayer(amount){if(state.ended)return;state.health=clamp(state.health-amount,0,100);UI.damage.classList.add('hit');setTimeout(()=>UI.damage.classList.remove('hit'),100);audio.hurt();if(state.health<=0){state.health=100;state.energy=100;player.position.copy(state.checkpoint);world.enemies.forEach(e=>scene.remove(e.mesh));world.enemies.length=0;toast('The courtyard gathers you back together.');}}
+
+  let reactionLock=0;
+  function reaction(title,sub,minGap=.5){if(reactionLock>0)return;reactionLock=minGap;state.combos++;UI.combo.querySelector('strong').textContent=title;UI.combo.querySelector('span').textContent=sub.toUpperCase();UI.combo.classList.remove('combo-show');void UI.combo.offsetWidth;UI.combo.classList.add('combo-show');audio.reaction();}
+  function toast(text){UI.toast.textContent=text;UI.toast.classList.remove('show');void UI.toast.offsetWidth;UI.toast.classList.add('show');}
+
+  function finishGame(){state.ended=true;state.running=false;document.exitPointerLock?.();world.enemies.forEach(e=>scene.remove(e.mesh));world.enemies.length=0;setTimeout(()=>{UI.ending.classList.add('active');$('#end-time').textContent=formatTime(state.time);$('#end-combos').textContent=state.combos;},1100);try{const old=JSON.parse(localStorage.getItem(SAVE_KEY)||'{}');localStorage.setItem(SAVE_KEY,JSON.stringify({completed:true,best:old.best?Math.min(old.best,state.time):state.time,tutorialSeen:true}));}catch(e){}audio.win();}
+  function formatTime(s){const m=Math.floor(s/60),ss=Math.floor(s%60);return `${String(m).padStart(2,'0')}:${String(ss).padStart(2,'0')}`;}
+  function save(){try{localStorage.setItem(SAVE_KEY,JSON.stringify({completed:false,tutorialSeen:state.tutorialSeen,wheel:state.wheel,heat:state.heat,pressure:state.pressure}));}catch(e){}}
+  function load(){try{const s=JSON.parse(localStorage.getItem(SAVE_KEY)||'{}');state.tutorialSeen=!!s.tutorialSeen;}catch(e){}}
+
+  function updateHUD(){
+    const vals=[state.wheel,state.heat,state.pressure,100-state.keeperHealth],ids=['water','fire','steam','keeper'];ids.forEach((id,i)=>{$(`#${id}-progress`).style.width=`${vals[i]}%`;const out=$(`#${id}-value`);out.textContent=id==='keeper'&&!state.keeperAwake?'LOCKED':`${Math.round(vals[i])}%`;const row=$(`.quest-row[data-quest=${id}]`);row.classList.toggle('active',i===state.objective);row.classList.toggle('done',vals[i]>=99.5);});
+    const objectives=['Wake the water wheel','Kindle the eastern furnace','Pressurize the north gate','Break the Keeper with compound reactions'];UI.objective.textContent=objectives[Math.min(3,state.objective)];
+    UI.health.style.width=`${state.health}%`;UI.healthValue.textContent=Math.ceil(state.health);UI.focus.style.width=`${state.energy}%`;UI.focusValue.textContent=Math.ceil(state.energy);reactionLock=Math.max(0,reactionLock-.05);
+  }
+
+  function simulate(dt){state.time+=dt;updatePlayer(dt);updateParticles(dt);updateMachines(dt);updateKeeper(dt);updateCamera(dt);if(state.time-state.lastSave>12){state.lastSave=state.time;save();}}
+  let accumulator=0,last=performance.now();
+  function frame(now){requestAnimationFrame(frame);if(!renderer)return;const raw=Math.min(.05,(now-last)/1000);last=now;if(state.running&&!state.paused&&!state.ended){accumulator+=raw;while(accumulator>=1/60){simulate(1/60);accumulator-=1/60;}updateHUD();}else if(player)updateCamera(raw);renderer.render(scene,camera);}
+
+  const audio={
+    ctx:null,master:null,loopOsc:null,init(){if(this.ctx)return;try{this.ctx=new (AudioContext||webkitAudioContext)();this.master=this.ctx.createGain();this.master.gain.value=.15;this.master.connect(this.ctx.destination);}catch(e){}},
+    tone(freq,dur,type='sine',vol=.1,delay=0){if(!this.ctx||state.muted)return;const o=this.ctx.createOscillator(),g=this.ctx.createGain(),t=this.ctx.currentTime+delay;o.type=type;o.frequency.setValueAtTime(freq,t);g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(vol,t+.015);g.gain.exponentialRampToValueAtTime(.0001,t+dur);o.connect(g);g.connect(this.master);o.start(t);o.stop(t+dur+.02);},
+    tick(el){const f={water:410,fire:294,air:530,earth:185}[el];this.tone(f,.11,'sine',.08);},
+    loop(el){if(this.loopOsc||!this.ctx||state.muted)return;const o=this.ctx.createOscillator(),g=this.ctx.createGain(),f={water:135,fire:82,air:240}[el]||100;o.type=el==='fire'?'sawtooth':'sine';o.frequency.value=f;g.gain.value=.018;o.connect(g);g.connect(this.master);o.start();this.loopOsc={o,g};},
+    stopLoop(){if(!this.loopOsc)return;try{this.loopOsc.g.gain.exponentialRampToValueAtTime(.0001,this.ctx.currentTime+.08);this.loopOsc.o.stop(this.ctx.currentTime+.1);}catch(e){}this.loopOsc=null;},
+    thump(v=.1){this.tone(70,.18,'triangle',v);},burst(el,c){this.tone({water:180,fire:120,air:360,earth:65}[el],.45,'sawtooth',.1*c);},hurt(){this.tone(55,.24,'sawtooth',.18);},enemy(){this.tone(95,.38,'square',.06);},reaction(){this.tone(330,.45,'sine',.08);this.tone(495,.55,'sine',.06,.06);},chord(){[220,330,440,660].forEach((f,i)=>this.tone(f,1.2,'sine',.06,i*.07));},boss(){[110,92,73].forEach((f,i)=>this.tone(f,1.6,'sawtooth',.09,i*.12));},win(){[196,247,294,392,494].forEach((f,i)=>this.tone(f,2,'sine',.07,i*.15));}
+  };
+
+  function boot(){
+    if(typeof THREE==='undefined'){UI.loadLabel.textContent='Three.js failed to arrive';UI.fallback.classList.add('active');return;}
+    load();bindInput();const stages=[['Carving procedural stone…',18],['Filling the water channels…',38],['Teaching fire to rise…',57],['Pressurizing the old instrument…',79],['Calling the Keeper…',94]];let i=0;
+    const timer=setInterval(()=>{if(i<stages.length){UI.loadLabel.textContent=stages[i][0];UI.loadFill.style.width=`${stages[i][1]}%`;i++;}else{clearInterval(timer);if(initScene()){UI.loadFill.style.width='100%';UI.loadLabel.textContent='The courtyard is listening';UI.enter.disabled=false;requestAnimationFrame(frame);}}},120);
+  }
+
+  window.__stormglass3d={state,world,get renderer(){return renderer;},get scene(){return scene;},get player(){return player;},setElement:selectElement,damageKeeper,version:'3d-alpha-1'};
+  boot();
+})();

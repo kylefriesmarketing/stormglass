@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+  <meta name="theme-color" content="#07121b">
+  <title>STORMGLASS — Elemental Physics</title>
+  <link rel="stylesheet" href="stormglass-3d.css">
+</head>
+<body>
+  <main id="game-shell">
+    <canvas id="world" aria-label="Stormglass three-dimensional game world"></canvas>
+
+    <section id="boot" class="screen active" aria-live="polite">
+      <div class="boot-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <p class="eyebrow">DIRTY BOY DEVS PRESENTS</p>
+      <h1>STORMGLASS</h1>
+      <p class="boot-copy">A ruined instrument. Four living forces.<br>Make the courtyard breathe again.</p>
+      <div class="load-track"><span id="load-fill"></span></div>
+      <p id="load-label">Tempering the elements…</p>
+      <button id="enter" class="primary" disabled>ENTER THE COURTYARD</button>
+      <p class="boot-note">Headphones recommended · Desktop and touch controls</p>
+    </section>
+
+    <header id="topbar" class="hud hidden">
+      <div class="brand"><b>STORMGLASS</b><span>THE DROWNED COURTYARD</span></div>
+      <div id="objective" class="objective"><small>CURRENT RITUAL</small><strong>Wake the water wheel</strong></div>
+      <button id="pause-btn" class="icon-btn" aria-label="Pause">Ⅱ</button>
+    </header>
+
+    <aside id="quest" class="hud hidden" aria-label="Ritual progress">
+      <p class="eyebrow">THE INSTRUMENT</p>
+      <div class="quest-row active" data-quest="water">
+        <span class="sigil water">≈</span><div><b>Conduct</b><small>Drive the west wheel</small><em><i id="water-progress"></i></em></div><output id="water-value">0%</output>
+      </div>
+      <div class="quest-row" data-quest="fire">
+        <span class="sigil fire">△</span><div><b>Kindle</b><small>Feed the eastern furnace</small><em><i id="fire-progress"></i></em></div><output id="fire-value">0%</output>
+      </div>
+      <div class="quest-row" data-quest="steam">
+        <span class="sigil air">◌</span><div><b>Pressurize</b><small>Send steam into the gate</small><em><i id="steam-progress"></i></em></div><output id="steam-value">0%</output>
+      </div>
+      <div class="quest-row" data-quest="keeper">
+        <span class="sigil earth">◇</span><div><b>Break the Keeper</b><small>Combine elemental states</small><em><i id="keeper-progress"></i></em></div><output id="keeper-value">LOCKED</output>
+      </div>
+    </aside>
+
+    <div id="reticle" class="hidden" aria-hidden="true"><span></span></div>
+    <div id="cast-readout" class="hud hidden"><b id="cast-name">WATER</b><span id="cast-hint">CONDUCT THE CURRENT</span></div>
+
+    <section id="elements" class="hud hidden" aria-label="Elements">
+      <button class="element active" data-element="water"><kbd>1</kbd><span>≈</span><b>Water</b><small>conduct</small></button>
+      <button class="element" data-element="fire"><kbd>2</kbd><span>△</span><b>Fire</b><small>ignite</small></button>
+      <button class="element" data-element="air"><kbd>3</kbd><span>◌</span><b>Air</b><small>accelerate</small></button>
+      <button class="element" data-element="earth"><kbd>4</kbd><span>◇</span><b>Earth</b><small>impact</small></button>
+    </section>
+
+    <section id="vitals" class="hud hidden">
+      <div class="vital"><span>BODY</span><em><i id="health-fill"></i></em><output id="health-value">100</output></div>
+      <div class="vital focus"><span>FOCUS</span><em><i id="focus-fill"></i></em><output id="focus-value">100</output></div>
+    </section>
+
+    <div id="toast" class="hud" aria-live="polite"></div>
+    <div id="combo" class="hud" aria-live="polite"><strong></strong><span></span></div>
+    <div id="damage-flash"></div>
+
+    <section id="tutorial" class="hud hidden">
+      <button id="tutorial-close" aria-label="Dismiss tutorial">×</button>
+      <p class="eyebrow">BINDING LESSON</p>
+      <div><kbd>WASD</kbd><span>Move</span><kbd>MOUSE</kbd><span>Aim</span></div>
+      <div><kbd>HOLD ◀</kbd><span>Shape element</span><kbd>HOLD ▶</kbd><span>Focus burst</span></div>
+      <p>Elements keep their momentum. Air bends trajectories. Fire turns water to steam. Wet clay breaks under stone.</p>
+    </section>
+
+    <section id="pause" class="screen modal">
+      <p class="eyebrow">THE STORM HOLDS ITS BREATH</p>
+      <h2>Paused</h2>
+      <button id="resume" class="primary">RETURN</button>
+      <button id="restart">RESTART RITUAL</button>
+      <button id="sound-toggle">SOUND: ON</button>
+      <a href="classic.html">PLAY THE CLASSIC 2D PROTOTYPE</a>
+    </section>
+
+    <section id="ending" class="screen modal">
+      <p class="eyebrow">THE INSTRUMENT REMEMBERS</p>
+      <h2>The Storm Answers</h2>
+      <p>You did not command the elements. You listened closely enough for them to move together.</p>
+      <div class="end-stats"><span><b id="end-time">00:00</b><small>RITUAL TIME</small></span><span><b id="end-combos">0</b><small>REACTIONS</small></span></div>
+      <button id="again" class="primary">BEND AGAIN</button>
+      <span class="credit">A DIRTY BOY DEVS EXPERIMENT</span>
+    </section>
+
+    <section id="fallback" class="screen modal">
+      <h2>WebGL is resting</h2>
+      <p>This 3D courtyard needs hardware-accelerated WebGL.</p>
+      <a class="primary" href="classic.html">PLAY THE 2D VERSION</a>
+    </section>
+  </main>
+  <script src="lib/three.min.js"></script>
+  <script src="stormglass-3d.js"></script>
+</body>
+</html>

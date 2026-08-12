@@ -39,6 +39,7 @@
   const hostile = [];
   const motes = [];
   const castTrail = [];
+  const impactFx = [];
   const keys = new Set();
   const touchKeys = new Set();
   const state = {
@@ -65,6 +66,11 @@
     pointer: { x: 150, y: 250, px: 150, py: 250, vx: 0, vy: 0, down: false, t: 0, mode: 'flow', charge: 0 },
     keeperClock: 0,
     keeperTell: null,
+    keeperWet: 0,
+    keeperHeat: 0,
+    keeperMud: 0,
+    keeperStagger: 0,
+    comboCd: 0,
     respawnClock: 0,
     hintClock: 0,
     discoveries: {}
@@ -112,11 +118,12 @@
   function resetWorld() {
     for (const arr of Object.values(A)) arr.fill(0);
     water.length = looseEarth.length = steam.length = embers.length = hostile.length = motes.length = castTrail.length = 0;
+    impactFx.length = 0;
     Object.assign(state, {
       elapsed: 0, frame: 0, wheel: 0, wheelAngle: 0, furnace: 0, gate: 0,
       gateLift: 0, keeper: 100, keeperActive: false, won: false, shake: 0,
       flash: 0, keeperClock: 0, keeperTell: null, respawnClock: 0, hintClock: 0,
-      lastTip: '', discoveries: {}, castEnergy: 0
+      lastTip: '', discoveries: {}, castEnergy: 0, keeperWet:0, keeperHeat:0, keeperMud:0, keeperStagger:0, comboCd:0
     });
     Object.assign(state.player, { x: 110, y: 438, vx: 0, vy: 0, grounded: true, hp: 100, invuln: 0 });
 
@@ -522,6 +529,7 @@
       }
 
       if (state.keeperActive && p.x > 760 && hypot(p.x - 830, p.y - 420) < 43 && hypot(p.vx, p.vy) > 105 && p.hitCd <= 0) {
+        state.keeperWet = 4;
         hurtKeeper(clamp(hypot(p.vx, p.vy) * .014, .5, 2.4), 'water'); p.hitCd = .8;
       }
 
@@ -743,12 +751,33 @@
   let keeperSound = 0;
   function hurtKeeper(amount, kind) {
     if (!state.keeperActive || state.won) return;
+    let combo = '', color = '#f1d89c';
+    if (kind === 'water') {
+      if (state.keeperHeat > .4) { amount *= 2.6; combo = 'THERMAL SHOCK'; color = '#d9f6ff'; state.keeperHeat = 0; }
+      state.keeperWet = 4;
+    } else if (kind === 'fire' || kind === 'steam') {
+      if (kind === 'fire' && state.keeperWet > .4) { amount *= 1.75; combo = 'FLASH STEAM'; color = '#fff3d1'; }
+      state.keeperHeat = Math.max(state.keeperHeat, kind === 'steam' ? 2 : 4);
+    } else if (kind === 'mud') {
+      amount *= 1.25; state.keeperMud = 4.5; combo = 'HEAVY MUD'; color = '#d3b27a';
+    } else if (kind === 'earth' && state.keeperMud > .4) {
+      amount *= 1.55; state.keeperStagger = .42; combo = 'CLAY BREAK'; color = '#f2c476';
+    } else if (kind === 'air' && state.keeperHeat > .4) {
+      amount *= 1.5; combo = 'FIRESTORM'; color = '#ffd28a';
+    }
     state.keeper = Math.max(0, state.keeper - amount);
+    if (combo && state.comboCd <= 0) { comboBurst(combo, color); state.comboCd = .65; }
     if (performance.now() - keeperSound > 150) {
       keeperSound = performance.now();
       audio?.tone(kind === 'earth' || kind === 'mud' ? 122 : 185, .07, 'triangle', .035, .8);
     }
     if (state.keeper <= 0) winGame();
+  }
+
+  function comboBurst(text, color='#f1d89c', x=830, y=350) {
+    impactFx.push({ text, color, x, y, life:1, ring:4 });
+    state.shake = Math.max(state.shake, .38);
+    audio?.tone(196, .2, 'triangle', .08, 1.8);
   }
 
   function updateMotes(dt) {

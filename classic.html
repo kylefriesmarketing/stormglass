@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101d27">
+  <meta name="description" content="STORMGLASS — conduct water, fire, air and earth through one living physics system.">
+  <title>STORMGLASS — a Dirty Boy Devs game</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="house-link" href="https://kylefriesmarketing.github.io/games/" aria-label="Return to The House">⌂ the house</a>
+
+  <main id="game-shell">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">an old globe. a little weather.</p>
+        <h1>STORMGLASS</h1>
+      </div>
+      <div class="top-actions">
+        <button id="help-btn" class="quiet-btn" type="button" aria-label="Show controls">?</button>
+        <button id="mute-btn" class="quiet-btn" type="button" aria-label="Mute sound">sound on</button>
+      </div>
+    </header>
+
+    <section class="stage-wrap" aria-label="Stormglass game arena">
+      <canvas id="game" width="960" height="540" tabindex="0" aria-label="A side-view magical courtyard. Use WASD to move and drag the mouse to conduct elements."></canvas>
+
+      <div id="hud" aria-live="polite">
+        <div class="meters">
+          <div class="meter-card">
+            <span>composure</span>
+            <div class="meter"><i id="health-fill"></i></div>
+          </div>
+          <div class="meter-card keeper-meter hidden" id="keeper-meter">
+            <span>the keeper</span>
+            <div class="meter keeper"><i id="keeper-fill"></i></div>
+          </div>
+        </div>
+
+        <ol id="objectives" class="objectives" aria-label="Current ritual objectives"></ol>
+
+        <div class="element-rack" role="radiogroup" aria-label="Choose an element">
+          <button class="element active" data-element="water" role="radio" aria-checked="true">
+            <kbd>1</kbd><b>water</b><small>pull · pour · press</small>
+          </button>
+          <button class="element" data-element="fire" role="radio" aria-checked="false">
+            <kbd>2</kbd><b>fire</b><small>carry · feed · heat</small>
+          </button>
+          <button class="element" data-element="air" role="radio" aria-checked="false">
+            <kbd>3</kbd><b>air</b><small>push · spin · compress</small>
+          </button>
+          <button class="element" data-element="earth" role="radio" aria-checked="false">
+            <kbd>4</kbd><b>earth</b><small>lift · throw · shape</small>
+          </button>
+        </div>
+
+        <div id="cast-readout" class="cast-readout">
+          <b>flow</b><span>drag to conduct</span><i></i>
+        </div>
+
+        <div id="touch-move" class="touch-move" aria-label="Movement controls">
+          <button data-move="left" aria-label="Move left">◀</button>
+          <button data-move="jump" aria-label="Jump">▲</button>
+          <button data-move="right" aria-label="Move right">▶</button>
+        </div>
+
+        <p id="whisper" class="whisper"></p>
+      </div>
+    </section>
+
+    <footer>
+      <span>drag matter. circle to spin. flick to throw. the level remembers.</span>
+      <span>a DIRTY BOY DEVS game</span>
+    </footer>
+  </main>
+
+  <section id="start-screen" class="modal-layer open" role="dialog" aria-modal="true" aria-labelledby="start-title">
+    <div class="modal title-card">
+      <p class="sigil" aria-hidden="true">◌</p>
+      <p class="eyebrow">inside the attic's cracked snow globe</p>
+      <h2 id="start-title">STORMGLASS</h2>
+      <p class="lead">The weather has forgotten how to move. Remind it.</p>
+      <p class="body-copy">Nothing here is ammunition. Water keeps its momentum. Fire needs air and fuel. Wet earth becomes mud. Heat turns water into pressure. Move the world, and the world stays moved.</p>
+      <div class="control-line">
+        <span><kbd>WASD</kbd> move</span>
+        <span><kbd>1–4</kbd> choose matter</span>
+        <span><kbd>drag</kbd> conduct</span>
+        <span><kbd>right drag</kbd> focus</span>
+      </div>
+      <button id="start-btn" class="primary-btn" type="button">put your hand to the glass</button>
+      <small>headphones recommended · progress saves locally</small>
+    </div>
+  </section>
+
+  <section id="help-screen" class="modal-layer" role="dialog" aria-modal="true" aria-labelledby="help-title">
+    <div class="modal help-card">
+      <button class="close-btn" data-close="help" aria-label="Close controls">×</button>
+      <p class="eyebrow">the hand remembers</p>
+      <h2 id="help-title">HOW TO CONDUCT</h2>
+      <div class="help-grid">
+        <article><b>flow · left drag</b><p>Guide matter along your hand's path. Speed and direction become real momentum.</p></article>
+        <article><b>focus · right drag</b><p>Compress material at the ring. Release to burst outward—the longer the hold, the harder the cast.</p></article>
+        <article><b>each hand is different</b><p>Water gathers, fire follows oxygen, air becomes pressure, and earth must be torn from the floor.</p></article>
+        <article><b>conserve</b><p>You cannot conjure a river or wall. Take material from somewhere and leave the consequence.</p></article>
+      </div>
+      <p class="tip">Start with the hanging cistern at the left. Pull its water through the wooden wheel.</p>
+    </div>
+  </section>
+
+  <section id="end-screen" class="modal-layer" role="dialog" aria-modal="true" aria-labelledby="end-title">
+    <div class="modal title-card end-card">
+      <p class="sigil" aria-hidden="true">✦</p>
+      <p class="eyebrow">the glass goes quiet</p>
+      <h2 id="end-title">THE WEATHER REMEMBERS</h2>
+      <p id="end-copy" class="lead"></p>
+      <div id="end-stats" class="end-stats"></div>
+      <button id="again-btn" class="primary-btn" type="button">stir it again</button>
+      <a href="https://kylefriesmarketing.github.io/games/">return to the house</a>
+    </div>
+  </section>
+
+  <script src="game.js"></script>
+</body>
+</html>
