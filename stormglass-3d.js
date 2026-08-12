@@ -41,7 +41,7 @@
 
   let renderer, scene, camera, clock, groundPlane, player, keeper, wheel, furnace, gate, gateGlow;
   let furnaceLight, playerLight, moonLight, earthField, aimRune, castBeam;
-  const world = { water: null, fire: null, smoke: null, steam: null, air: null, sparks: null, motes: null, enemies: [], mobs: [], loot: [], ruins: [], vfx: [], machineRunes: [], shrines: [], beacon: null };
+  const world = { water: null, fire: null, smoke: null, steam: null, air: null, sparks: null, motes: null, enemies: [], mobs: [], loot: [], ruins: [], vfx: [], machineRunes: [], shrines: [], lamps: [], beacon: null };
   const input = { keys: {}, cast: false, focus: false, focusCharge: 0, yaw: 0, pitch: -0.22, pointerLocked: false,
     distance: 11, shoulder: 1, freeCam: false, freeSpeed: 12, dashQueued: false };
   const state = {
@@ -74,6 +74,15 @@
     for (let i = 0; i < size * 2; i++) { x.fillStyle = accent; x.globalAlpha = rand(.015,.08); x.fillRect(rand(0,size),rand(0,size),1,1); }
     x.globalAlpha = 1;
     const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; return t;
+  }
+
+  function loadGameTexture(path, repeatX=1, repeatY=1, clampEdges=false) {
+    const texture=new THREE.TextureLoader().load(path);
+    texture.encoding=THREE.sRGBEncoding;
+    texture.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
+    texture.wrapS=texture.wrapT=clampEdges?THREE.ClampToEdgeWrapping:THREE.RepeatWrapping;
+    texture.repeat.set(repeatX,repeatY);
+    return texture;
   }
 
   function makeParticleTexture(core, edge = 'rgba(255,255,255,0)') {
@@ -137,6 +146,9 @@
     if(castBeam){castBeam.visible=!input.freeCam&&(input.cast||input.focus);const a=handPos(),b=aimPoint().clone();const pos=castBeam.geometry.attributes.position.array;pos[0]=a.x;pos[1]=a.y;pos[2]=a.z;pos[3]=b.x;pos[4]=b.y+.12;pos[5]=b.z;castBeam.geometry.attributes.position.needsUpdate=true;castBeam.material.color.setHex(ELEMENTS[state.selected].color);castBeam.material.opacity=input.cast?.32:.12+input.focusCharge*.48;}
     if(world.beacon){const targets=[[-20,-8,0x55d9ff],[20,-8,0xff6a3d],[0,-24,0xc6fff1],[keeper?.position.x||0,keeper?.position.z||ARENA.keeperZ,0xd2a861]],target=targets[Math.min(state.objective,3)];world.beacon.group.visible=state.running&&!state.ended;world.beacon.group.position.set(target[0],.05,target[1]);world.beacon.beam.material.color.setHex(target[2]);world.beacon.halo.material.color.setHex(target[2]);world.beacon.beam.material.opacity=.08+Math.sin(state.time*2.2)*.035;world.beacon.halo.material.opacity=.38+Math.sin(state.time*3)*.17;world.beacon.halo.rotation.z+=dt*.6;}
     world.shrines.forEach((s,i)=>{s.crystal.rotation.y+=dt*(.55+i*.08);s.orbit.rotation.z+=dt*(i%2?.7:-.7);const progress=state.masteries[s.def.key]/100;s.crystal.position.y=2.05+Math.sin(state.time*1.8+i)*.12;s.crystalMat.emissiveIntensity=.2+progress*1.4+(s.done?Math.sin(state.time*4)*.35:0);s.light.intensity=.25+progress*1.8;});
+    world.lamps.forEach(l=>{const pulse=1+Math.sin(state.time*3.6+l.seed)*.08+Math.sin(state.time*11+l.seed)*.025;l.light.intensity=l.base*pulse;l.bulb.material.emissiveIntensity=2.45+pulse*.55;l.cone.material.opacity=.045+pulse*.012;l.group.rotation.z=Math.sin(state.time*.7+l.seed)*.006;});
+    if(player?.userData.aura){player.userData.aura.rotation.z+=dt*.5;player.userData.aura.material.color.setHex(ELEMENTS[state.selected].color);player.userData.aura.material.opacity=.16+(input.cast?.11:0);}
+    if(player?.userData.orbit){player.userData.orbit.rotation.y+=dt*(.8+input.focusCharge);player.userData.orbit.children.forEach((g,i)=>g.position.y=Math.sin(state.time*2+i)*.18);}
     playerLight.color.setHex(ELEMENTS[state.selected].color);playerLight.intensity=1.05+(input.cast?.55:0)+input.focusCharge*1.2;
   }
 
@@ -145,17 +157,18 @@
   function box(w,h,d,material,x,y,z){return mesh(new THREE.BoxGeometry(w,h,d),material,x,y,z);}
 
   function buildWorld() {
-    const stoneTex=makeNoiseTexture('stone','#263b3d','rgba(174,218,207,.32)');stoneTex.repeat.set(10,8);
-    const soilTex=makeNoiseTexture('soil','#26362f','rgba(154,186,128,.3)');soilTex.repeat.set(14,11);
+    const stoneTex=loadGameTexture('assets/vault-stone.jpg',1.35,1.35);
+    const floorTex=loadGameTexture('assets/vault-floor.jpg',4.2,5.2);
+    const muralTex=loadGameTexture('assets/elemental-mural.jpg',1,1,true);
     const woodTex=makeNoiseTexture('wood','#4b3021','rgba(211,154,87,.22)');woodTex.repeat.set(3,5);
     const ceramicTex=makeNoiseTexture('ceramic','#607f7c','rgba(192,246,230,.24)');ceramicTex.repeat.set(3,3);
-    const stone=mat({map:stoneTex,color:0x879390,roughness:.86,metalness:.03});
-    const soil=mat({map:soilTex,color:0x79877b,roughness:1});
+    const stone=mat({map:stoneTex,color:0x9ba8a4,roughness:.88,metalness:.035});
+    const soil=mat({map:floorTex,color:0x8da29c,roughness:.92,metalness:.04});
     const wood=mat({map:woodTex,color:0x9a7250,roughness:.75,metalness:.05});
     const metal=mat({color:0x627474,roughness:.32,metalness:.78});
     const bronze=mat({color:0x8d6238,roughness:.38,metalness:.7});
     const ceramic=mat({map:ceramicTex,color:0xb1cec5,roughness:.38,metalness:.08});
-    world.materials={stone,soil,wood,metal,bronze,ceramic};
+    world.materials={stone,soil,wood,metal,bronze,ceramic,muralTex};
 
     groundPlane=mesh(new THREE.PlaneGeometry(90,108,20,24),soil,0,0,0,false,true);groundPlane.rotation.x=-Math.PI/2;
     const under=mesh(new THREE.PlaneGeometry(124,132),mat({color:0x071012,roughness:1}),0,-.12,-6,false,true);under.rotation.x=-Math.PI/2;
@@ -198,16 +211,49 @@
     const bowl=new THREE.Mesh(new THREE.TorusGeometry(2.2,.28,9,24),bronze);bowl.position.set(0,1.5,-24);bowl.rotation.x=Math.PI/2;scene.add(bowl);
     const bowlDisk=new THREE.Mesh(new THREE.CircleGeometry(2.15,24),mat({color:0x163c3f,emissive:0x0f6f71,emissiveIntensity:.2,transparent:true,opacity:.75}));bowlDisk.position.set(0,1.5,-24);bowlDisk.rotation.x=-Math.PI/2;scene.add(bowlDisk);world.bowl=bowlDisk;
 
-    buildDungeon(stone,bronze,ceramic);
+    buildDungeon(stone,bronze,ceramic,muralTex);
     buildShrines(stone,bronze);
     buildPlayer(ceramic,wood,metal);
     buildKeeper(ceramic,bronze,stone);
     buildParticles(stone);
   }
 
-  function buildDungeon(stone,bronze,ceramic){
-    for(const z of [21,3,-15]){for(let x=-39;x<=39;x+=6.5){if(Math.abs(x)<5.5)continue;const wall=box(5.8,rand(3.2,6.2),1.4,stone,x,2.2,z);wall.rotation.y=rand(-.035,.035);}const arch=new THREE.Mesh(new THREE.TorusGeometry(6,.62,9,30,Math.PI),bronze);arch.position.set(0,6,z);arch.rotation.z=Math.PI;arch.castShadow=true;scene.add(arch);}
-    for(const [x,z,color] of [[-7,20,0x55d9ff],[7,20,0x55d9ff],[-7,2,0xff6a3d],[7,2,0xff6a3d],[-7,-16,0xc6fff1],[7,-16,0xc6fff1]]){const sconce=new THREE.Mesh(new THREE.OctahedronGeometry(.32),new THREE.MeshStandardMaterial({color,emissive:color,emissiveIntensity:2,roughness:.15}));sconce.position.set(x,3,z);scene.add(sconce);const light=new THREE.PointLight(color,.8,9,2);light.position.copy(sconce.position);scene.add(light);}
+  function buildDungeon(stone,bronze,ceramic,muralTex){
+    const lampShell=mat({color:0x3d746f,roughness:.28,metalness:.82});
+    const createLamp=(x,y,z,color,base=.72)=>{const group=new THREE.Group(),chain=new THREE.Mesh(new THREE.CylinderGeometry(.035,.035,2.2,6),bronze),bulb=new THREE.Mesh(new THREE.OctahedronGeometry(.34),new THREE.MeshStandardMaterial({color,emissive:color,emissiveIntensity:2.8,roughness:.12})),cage=new THREE.Mesh(new THREE.TorusGeometry(.48,.045,6,16),lampShell),cone=new THREE.Mesh(new THREE.CylinderGeometry(.18,2.5,7,20,1,true),new THREE.MeshBasicMaterial({color,transparent:true,opacity:.055,depthWrite:false,blending:THREE.AdditiveBlending,side:THREE.DoubleSide})),light=new THREE.PointLight(color,base,15,2);chain.position.y=1.1;bulb.position.y=-.3;cage.position.y=-.3;cage.rotation.x=Math.PI/2;cone.position.y=-3.75;light.position.y=-.3;group.add(chain,bulb,cage,cone,light);group.position.set(x,y,z);scene.add(group);world.lamps.push({group,bulb,cone,light,base,seed:rand(0,9)});return group;};
+    for(const z of [21,3,-15]){
+      for(let x=-39;x<=39;x+=6.5){
+        if(Math.abs(x)<5.5)continue;
+        const wall=box(5.8,rand(4.8,8),1.7,stone,x,3.2,z);
+        wall.rotation.y=rand(-.025,.025);
+      }
+      const arch=new THREE.Mesh(new THREE.TorusGeometry(6,.72,10,34,Math.PI),bronze);
+      arch.position.set(0,6.4,z);
+      arch.rotation.z=Math.PI;
+      arch.castShadow=true;
+      scene.add(arch);
+      for(const side of [-1,1]){
+        const buttress=box(2.2,8.4,2.8,stone,side*8.2,4.2,z);
+        buttress.rotation.z=side*.035;
+      }
+    }
+    for(const room of [{z:13,color:0x55d9ff},{z:-5,color:0xff6a3d},{z:-22,color:0xc6fff1},{z:-43,color:0xd2a861}]){
+      const z=room.z;
+      const floorRing=new THREE.Mesh(new THREE.RingGeometry(8.8,9.15,64),new THREE.MeshBasicMaterial({color:room.color,transparent:true,opacity:.13,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide}));
+      floorRing.rotation.x=-Math.PI/2;floorRing.position.set(0,.065,z);scene.add(floorRing);
+      const inset=new THREE.Mesh(new THREE.CylinderGeometry(8.3,8.7,.18,32),world.materials.soil);inset.position.set(0,.02,z);inset.receiveShadow=true;scene.add(inset);
+      for(let i=0;i<8;i++){const a=i*Math.PI/4,r=10.4;const brace=box(.7,rand(2.4,4.6),1.25,bronze,Math.sin(a)*r,1.2,z+Math.cos(a)*r);brace.rotation.y=a;}
+    }
+    for(const [x,z,color] of [[-7,20,0x55d9ff],[7,20,0x55d9ff],[-7,2,0xff6a3d],[7,2,0xff6a3d],[-7,-16,0xc6fff1],[7,-16,0xc6fff1]]){
+      const sconce=new THREE.Mesh(new THREE.OctahedronGeometry(.34),new THREE.MeshStandardMaterial({color,emissive:color,emissiveIntensity:2.5,roughness:.12}));
+      sconce.position.set(x,3,z);scene.add(sconce);
+      createLamp(x,8.7,z-3,color,.58);
+    }
+    const muralMat=new THREE.MeshStandardMaterial({map:muralTex,color:0xa4b1ad,emissive:0x0b3437,emissiveIntensity:.38,roughness:.68,metalness:.12});
+    const mural=new THREE.Mesh(new THREE.PlaneGeometry(23,23),muralMat);mural.position.set(0,10,-53.35);scene.add(mural);
+    for(const [w,h,x,y] of [[25,1,0,21.7],[25,1,0,-1.7],[1,24,-12,10],[1,24,12,10]]){const frame=box(w,h,.8,bronze,x,y,-53);frame.castShadow=true;}
+    createLamp(-10,12,-45,0x55d9ff,1.05);createLamp(10,12,-45,0xff9b54,.92);
+    for(let i=0;i<4;i++){const step=box(18-i*1.3,.32,2.2,stone,0,.16+i*.28,-35.8-i*1.5);step.receiveShadow=true;}
     [['water',-12,14,0],['earth',12,14,0],['fire',-13,-2,1],['air',13,-2,1],['earth',-12,-20,2],['fire',12,-20,2]].forEach(v=>spawnGlassling(v[1],v[2],v[3],v[0],ceramic));
   }
 
@@ -249,6 +295,14 @@
     const brim=new THREE.Mesh(new THREE.CylinderGeometry(1.05,1.05,.14,16),trim);brim.position.y=3.35;brim.castShadow=true;player.add(brim);
     const staff=new THREE.Mesh(new THREE.CylinderGeometry(.07,.1,3.2,8),wood);staff.position.set(.78,1.8,.15);staff.rotation.z=-.18;staff.castShadow=true;player.add(staff);player.userData.staff=staff;
     const crystal=new THREE.Mesh(new THREE.OctahedronGeometry(.22),mat({color:0x9cebe0,emissive:0x4af1d8,emissiveIntensity:1.8,roughness:.2}));crystal.position.set(1.05,3.35,.15);player.add(crystal);player.userData.crystal=crystal;
+    const mantle=new THREE.Mesh(new THREE.TorusGeometry(.78,.14,8,20,Math.PI*1.72),trim);mantle.position.set(0,2.55,-.04);mantle.rotation.set(Math.PI/2,0,.45);mantle.castShadow=true;player.add(mantle);
+    for(const side of [-1,1]){const clasp=new THREE.Mesh(new THREE.OctahedronGeometry(.17),metal);clasp.position.set(side*.57,2.65,.32);clasp.castShadow=true;player.add(clasp);}
+    const sash=new THREE.Mesh(new THREE.TorusGeometry(.71,.08,7,18),metal);sash.position.y=1.62;sash.rotation.x=Math.PI/2;player.add(sash);
+    const aura=new THREE.Mesh(new THREE.RingGeometry(1.12,1.27,48),new THREE.MeshBasicMaterial({color:0x55d9ff,transparent:true,opacity:.18,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide}));aura.rotation.x=-Math.PI/2;aura.position.y=.035;player.add(aura);player.userData.aura=aura;
+    const orbit=new THREE.Group();orbit.position.y=2.05;player.add(orbit);player.userData.orbit=orbit;
+    for(let i=0;i<4;i++){const key=['water','fire','air','earth'][i],gem=new THREE.Mesh(new THREE.OctahedronGeometry(.105),new THREE.MeshBasicMaterial({color:ELEMENTS[key].color,transparent:true,opacity:.8})),a=i*Math.PI/2;gem.position.set(Math.cos(a)*1.08,0,Math.sin(a)*1.08);orbit.add(gem);}
+    const cape=new THREE.Mesh(new THREE.PlaneGeometry(1.2,1.85),new THREE.MeshStandardMaterial({color:0x0b2932,roughness:.92,side:THREE.DoubleSide}));cape.position.set(0,1.63,-.72);cape.rotation.x=-.08;cape.castShadow=true;player.add(cape);
+    player.userData.cape=cape;
     playerLight=new THREE.PointLight(0x73e8da,1.1,8,2);playerLight.position.set(0,3,0);player.add(playerLight);
   }
 
@@ -259,11 +313,19 @@
     const head=new THREE.Mesh(new THREE.DodecahedronGeometry(1.45,1),core);head.position.y=6.1;head.castShadow=true;keeper.add(head);
     for(const side of [-1,1]){const arm=new THREE.Mesh(new THREE.CylinderGeometry(.38,.56,4.4,8),core);arm.position.set(side*2.25,3.4,0);arm.rotation.z=side*.45;arm.castShadow=true;keeper.add(arm);}
     const crown=new THREE.Mesh(new THREE.TorusGeometry(1.65,.22,8,10),bronze);crown.position.y=7.6;crown.rotation.x=Math.PI/2;keeper.add(crown);
+    for(let i=0;i<7;i++){const a=i*Math.PI*2/7,spire=new THREE.Mesh(new THREE.ConeGeometry(.2,1.25,5),bronze);spire.position.set(Math.cos(a)*1.62,8.12,Math.sin(a)*1.62);spire.rotation.z=Math.cos(a)*.18;spire.rotation.x=Math.sin(a)*.18;spire.castShadow=true;keeper.add(spire);}
+    for(const side of [-1,1]){const pauldron=new THREE.Mesh(new THREE.DodecahedronGeometry(.82,0),stone);pauldron.position.set(side*2.15,5.15,0);pauldron.scale.set(1.35,.62,1);pauldron.castShadow=true;keeper.add(pauldron);}
+    const chestGem=new THREE.Mesh(new THREE.OctahedronGeometry(.58),new THREE.MeshStandardMaterial({color:0x55d9ff,emissive:0x1bc7c4,emissiveIntensity:1.4,roughness:.1,transparent:true,opacity:.86}));chestGem.position.set(0,4.1,1.75);keeper.add(chestGem);keeper.userData.chestGem=chestGem;
+    const mantleRing=new THREE.Mesh(new THREE.TorusGeometry(2.2,.12,8,30),new THREE.MeshBasicMaterial({color:0xd2a861,transparent:true,opacity:.42,blending:THREE.AdditiveBlending,depthWrite:false}));mantleRing.position.y=5.25;mantleRing.rotation.x=Math.PI/2;keeper.add(mantleRing);keeper.userData.mantleRing=mantleRing;
+    const bossShadow=new THREE.Mesh(new THREE.CircleGeometry(3.4,32),new THREE.MeshBasicMaterial({color:0x000000,transparent:true,opacity:.38,depthWrite:false}));bossShadow.rotation.x=-Math.PI/2;bossShadow.position.y=.03;keeper.add(bossShadow);
     const eyeMat=mat({color:0x152423,emissive:0x66ffe8,emissiveIntensity:2.5});
     for(const x of [-.48,.48]){const eye=new THREE.Mesh(new THREE.SphereGeometry(.15,10,8),eyeMat);eye.position.set(x,6.25,1.23);keeper.add(eye);}keeper.userData.eyeMat=eyeMat;
     // Kintsugi-like crack lines.
     const pts=[];for(let i=0;i<28;i++){const a=rand(0,Math.PI*2),y=rand(1.5,6.5),r=lerp(2,.9,y/7);pts.push(new THREE.Vector3(Math.cos(a)*r,y,Math.sin(a)*r),new THREE.Vector3(Math.cos(a+.24)*r*.9,y+rand(.2,.65),Math.sin(a+.24)*r*.9));}
     const cracks=new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts),new THREE.LineBasicMaterial({color:0xe7b85c,transparent:true,opacity:.28}));keeper.add(cracks);keeper.userData.cracks=cracks;
+    const aura=new THREE.Mesh(new THREE.RingGeometry(3.6,3.92,64),new THREE.MeshBasicMaterial({color:0xd2a861,transparent:true,opacity:.22,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide}));aura.rotation.x=-Math.PI/2;aura.position.y=.06;keeper.add(aura);keeper.userData.aura=aura;
+    const backLight=new THREE.PointLight(0x73ffe4,1.35,16,2);backLight.position.set(0,6,-2);keeper.add(backLight);
+    keeper.userData.backLight=backLight;
     keeper.visible=false;
   }
 
@@ -284,12 +346,12 @@
     } catch(e){ UI.boot.classList.remove('active');UI.fallback.classList.add('active');return false; }
     renderer.setPixelRatio(Math.min(devicePixelRatio,1.75));renderer.setSize(innerWidth,innerHeight,false);
     renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.outputEncoding=THREE.sRGBEncoding;
-    renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;
-    scene=new THREE.Scene();scene.background=new THREE.Color(0x061219);scene.fog=new THREE.FogExp2(0x07161c,.015);
+    renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.06;
+    scene=new THREE.Scene();scene.background=new THREE.Color(0x040c12);scene.fog=new THREE.FogExp2(0x061219,.0175);
     camera=new THREE.PerspectiveCamera(54,innerWidth/innerHeight,.1,180);camera.position.set(0,9,38);
-    scene.add(new THREE.HemisphereLight(0x7fb5c4,0x132117,1.15));
-    moonLight=new THREE.DirectionalLight(0xb5e5ee,2.1);moonLight.position.set(-22,32,18);moonLight.castShadow=true;moonLight.shadow.mapSize.set(2048,2048);moonLight.shadow.camera.left=-45;moonLight.shadow.camera.right=45;moonLight.shadow.camera.top=40;moonLight.shadow.camera.bottom=-40;moonLight.shadow.camera.near=1;moonLight.shadow.camera.far=90;moonLight.shadow.bias=-.00025;scene.add(moonLight);
-    const warm=new THREE.DirectionalLight(0xffbd78,.42);warm.position.set(28,13,-30);scene.add(warm);
+    scene.add(new THREE.HemisphereLight(0x79aeb4,0x07100d,.72));
+    moonLight=new THREE.DirectionalLight(0xb5e5ee,1.55);moonLight.position.set(-22,32,18);moonLight.castShadow=true;moonLight.shadow.mapSize.set(2048,2048);moonLight.shadow.camera.left=-45;moonLight.shadow.camera.right=45;moonLight.shadow.camera.top=40;moonLight.shadow.camera.bottom=-40;moonLight.shadow.camera.near=1;moonLight.shadow.camera.far=90;moonLight.shadow.bias=-.00025;scene.add(moonLight);
+    const warm=new THREE.DirectionalLight(0xffbd78,.58);warm.position.set(28,13,-30);scene.add(warm);
     buildWorld();clock=new THREE.Clock();resize();return true;
   }
 
@@ -435,7 +497,7 @@
   function spawnSteam(pos,vel){for(let i=0;i<3;i++)world.steam.spawn(pos,new THREE.Vector3(vel.x*.8+rand(-.8,.8),vel.y*.45+rand(.5,1.5),vel.z*.8+rand(-.8,.8)),rand(PRESSURE_FLOW.lifeMin,PRESSURE_FLOW.lifeMax));}
 
   function updateDungeon(dt){
-    for(const m of world.mobs){if(!m.active)continue;m.core.scale.lerp(new THREE.Vector3(1,1,1),dt*8);m.core.rotation.y+=dt*2.4;m.ring.rotation.z+=dt*(m.stage%2?1.3:-1.3);m.group.position.y=Math.sin(state.time*2.4+m.seed)*.18;const d=dist2(m.group.position,player.position);if(!input.freeCam&&d<24){if(d>2.2){const dir=tempV.copy(player.position).sub(m.group.position).setY(0).normalize();m.group.position.addScaledVector(dir,dt*(1.25+m.stage*.2));m.group.rotation.y=Math.atan2(dir.x,dir.z);}else{m.attack-=dt;if(m.attack<=0){hurtPlayer(6+m.stage*2);m.attack=1.15;camera.userData.shake=.18;}}}}
+    for(const m of world.mobs){if(!m.active)continue;m.core.scale.lerp(new THREE.Vector3(1,1,1),dt*8);m.core.rotation.y+=dt*2.4;m.ring.rotation.z+=dt*(m.stage%2?1.3:-1.3);m.light.intensity=.38+Math.sin(state.time*5+m.seed)*.13;m.shards.forEach((s,i)=>{const a=state.time*(.65+m.stage*.12)+i*Math.PI*2/m.shards.length;s.position.x=Math.cos(a)*1.55;s.position.z=Math.sin(a)*1.55;s.position.y=1.45+Math.sin(state.time*1.7+i)*.4;s.rotation.x+=dt*(.8+i*.07);s.rotation.y-=dt*(1+i*.05);});m.group.position.y=Math.sin(state.time*2.4+m.seed)*.18;const d=dist2(m.group.position,player.position);if(!input.freeCam&&d<24){if(d>2.2){const dir=tempV.copy(player.position).sub(m.group.position).setY(0).normalize();m.group.position.addScaledVector(dir,dt*(1.25+m.stage*.2));m.group.rotation.y=Math.atan2(dir.x,dir.z);}else{m.attack-=dt;if(m.attack<=0){hurtPlayer(6+m.stage*2);m.attack=1.15;camera.userData.shake=.18;}}}}
     for(let i=world.loot.length-1;i>=0;i--){const l=world.loot[i];l.gem.rotation.y+=dt*2.8;l.ring.rotation.z+=dt;l.group.position.y=Math.sin(state.time*3+l.seed)*.16;if(dist2(l.group.position,player.position)<2.2){scene.remove(l.group);world.loot.splice(i,1);state.relics++;state.health=clamp(state.health+18,0,100);state.energy=state.maxEnergy;toast('Stormglass relic claimed — body and focus restored.');audio.chord();}}
   }
   function updateMachines(dt){

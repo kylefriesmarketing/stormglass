@@ -10,15 +10,20 @@ const files = {
   '/play-3d.html': ['play-3d.html', 'text/html; charset=utf-8'],
   '/stormglass-3d.css': ['stormglass-3d.css', 'text/css; charset=utf-8'],
   '/stormglass-3d.js': ['stormglass-3d.js', 'text/javascript; charset=utf-8'],
+  '/assets/vault-stone.jpg': ['assets/vault-stone.jpg', 'image/jpeg', true],
+  '/assets/vault-floor.jpg': ['assets/vault-floor.jpg', 'image/jpeg', true],
+  '/assets/elemental-mural.jpg': ['assets/elemental-mural.jpg', 'image/jpeg', true],
   '/lib/three.min.js': ['lib/three.min.js', 'text/javascript; charset=utf-8'],
   '/classic.html': ['classic.html', 'text/html; charset=utf-8'],
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
   '/game.js': ['game.js', 'text/javascript; charset=utf-8']
 };
 
-const payload = Object.fromEntries(Object.entries(files).map(([route, [file, type]]) => [
+const payload = Object.fromEntries(Object.entries(files).map(([route, [file, type, binary=false]]) => [
   route,
-  { type, body: fs.readFileSync(path.join(root, file), 'utf8') }
+  { type, binary, body: binary
+    ? fs.readFileSync(path.join(root, file)).toString('base64')
+    : fs.readFileSync(path.join(root, file), 'utf8') }
 ]));
 
 const worker = `const FILES = ${JSON.stringify(payload)};

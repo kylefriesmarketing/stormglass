@@ -11,7 +11,7 @@ const worker = read('dist/server/index.js');
 for (const id of ['world', 'enter', 'quest', 'mastery', 'runstats', 'elements', 'vitals', 'pause', 'ending']) {
   assert.match(html, new RegExp(`id="${id}"`), `3D shell must include #${id}`);
 }
-for (const asset of ['stormglass-3d.css', 'lib/three.min.js', 'stormglass-3d.js']) {
+for (const asset of ['stormglass-3d.css', 'lib/three.min.js', 'stormglass-3d.js', 'assets/vault-stone.jpg', 'assets/vault-floor.jpg', 'assets/elemental-mural.jpg']) {
   assert.match(html, new RegExp(asset.replace('.', '\\.')), `3D shell must load ${asset}`);
   assert.match(worker, new RegExp(asset.replace('.', '\\.')), `hosting bundle must contain ${asset}`);
 }
@@ -74,7 +74,11 @@ assert.match(game, /activateDungeonWave\(2\)/, 'furnace completion must wake the
 assert.match(game, /state\.health=clamp\(state\.health\+18/, 'relic pickup must restore the player');
 assert.match(game, /THREE\.DynamicDrawUsage/, 'particle buffers should update on the GPU');
 assert.match(game, /shadowMap\.enabled=true/, 'real-time shadows should be enabled');
-assert.match(game, /makeNoiseTexture\('stone'/, 'procedural stone texture should be generated');
+for (const asset of ['vault-stone.jpg', 'vault-floor.jpg', 'elemental-mural.jpg']) {
+  assert.match(game, new RegExp(asset.replace('.', '\\.')), `renderer must load authored ${asset}`);
+  assert.ok(fs.statSync(new URL(`assets/${asset}`, root)).size > 250_000, `${asset} must contain production-resolution art`);
+}
+assert.match(game, /function loadGameTexture/, 'renderer should configure color-correct anisotropic game textures');
 assert.match(game, /function toggleFreeCamera/, 'free-flight camera toggle should exist');
 assert.match(game, /function updateFreeCamera/, 'free-flight movement should update independently');
 assert.match(game, /input\.distance=clamp/, 'mouse wheel should control follow-camera distance');
@@ -85,7 +89,7 @@ assert.match(game, /world\.motes=new ParticleField/, 'ambient motes should be GP
 assert.match(css, /backdrop-filter:blur/, 'HUD should use spatial glass treatment');
 assert.match(css, /body\.free-camera/, 'free camera mode should receive distinct HUD treatment');
 assert.ok(fs.statSync(new URL('lib/three.min.js', root)).size > 500_000, 'local Three.js runtime should be bundled');
-assert.ok(worker.length > 700_000, 'hosting worker should embed the complete offline game');
+assert.ok(worker.length > 2_000_000, 'hosting worker should embed the complete offline game and authored textures');
 
 const module = await import(new URL(`../dist/server/index.js?test=${Date.now()}`, import.meta.url));
 const rootResponse = await module.default.fetch(new Request('https://stormglass.invalid/'));
@@ -94,6 +98,12 @@ assert.match(await rootResponse.text(), /STORMGLASS — The Sunken Vault/);
 const threeResponse = await module.default.fetch(new Request('https://stormglass.invalid/lib/three.min.js'));
 assert.equal(threeResponse.status, 200);
 assert.match(threeResponse.headers.get('content-type'), /javascript/);
+for (const asset of ['vault-stone.jpg', 'vault-floor.jpg', 'elemental-mural.jpg']) {
+  const response = await module.default.fetch(new Request(`https://stormglass.invalid/assets/${asset}`));
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /image\/jpeg/);
+  assert.ok((await response.arrayBuffer()).byteLength > 250_000, `${asset} must survive binary hosting packaging`);
+}
 const missingResponse = await module.default.fetch(new Request('https://stormglass.invalid/does-not-exist'));
 assert.equal(missingResponse.status, 404);
 
