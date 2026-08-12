@@ -8,7 +8,7 @@ const css = read('stormglass-3d.css');
 const game = read('stormglass-3d.js');
 const worker = read('dist/server/index.js');
 
-for (const id of ['world', 'enter', 'quest', 'mastery', 'elements', 'vitals', 'pause', 'ending']) {
+for (const id of ['world', 'enter', 'quest', 'mastery', 'runstats', 'elements', 'vitals', 'pause', 'ending']) {
   assert.match(html, new RegExp(`id="${id}"`), `3D shell must include #${id}`);
 }
 for (const asset of ['stormglass-3d.css', 'lib/three.min.js', 'stormglass-3d.js']) {
@@ -62,6 +62,16 @@ assert.match(game, /state\.keeperPhase===2/, 'Keeper must have a second combat p
 assert.match(game, /function launchShockwave/, 'Tempest phase must add a radial attack');
 assert.match(game, /world\.beacon/, 'objective guidance beacon must be present');
 assert.match(game, /new THREE\.InstancedMesh/, 'earth debris should use GPU instancing');
+for (const dungeonSystem of ['buildDungeon', 'spawnGlassling', 'activateDungeonWave', 'updateDungeon', 'spawnRelic', 'damageMobsAt']) {
+  assert.match(game, new RegExp(`function ${dungeonSystem}`), `dungeon crawler must implement ${dungeonSystem}`);
+}
+assert.match(html, /THE SUNKEN VAULT/, '3D game must present the dungeon-crawler setting');
+assert.match(html, /GLASSLINGS/, 'HUD must show enemy defeats');
+assert.match(html, /RELICS/, 'HUD must show collected dungeon loot');
+assert.equal((game.match(/spawnGlassling\(/g)||[]).length >= 2, true, 'dungeon must populate elemental enemies');
+assert.match(game, /activateDungeonWave\(1\)/, 'water chamber completion must wake the second encounter');
+assert.match(game, /activateDungeonWave\(2\)/, 'furnace completion must wake the third encounter');
+assert.match(game, /state\.health=clamp\(state\.health\+18/, 'relic pickup must restore the player');
 assert.match(game, /THREE\.DynamicDrawUsage/, 'particle buffers should update on the GPU');
 assert.match(game, /shadowMap\.enabled=true/, 'real-time shadows should be enabled');
 assert.match(game, /makeNoiseTexture\('stone'/, 'procedural stone texture should be generated');
@@ -80,7 +90,7 @@ assert.ok(worker.length > 700_000, 'hosting worker should embed the complete off
 const module = await import(new URL(`../dist/server/index.js?test=${Date.now()}`, import.meta.url));
 const rootResponse = await module.default.fetch(new Request('https://stormglass.invalid/'));
 assert.equal(rootResponse.status, 200);
-assert.match(await rootResponse.text(), /STORMGLASS — Elemental Physics/);
+assert.match(await rootResponse.text(), /STORMGLASS — The Sunken Vault/);
 const threeResponse = await module.default.fetch(new Request('https://stormglass.invalid/lib/three.min.js'));
 assert.equal(threeResponse.status, 200);
 assert.match(threeResponse.headers.get('content-type'), /javascript/);

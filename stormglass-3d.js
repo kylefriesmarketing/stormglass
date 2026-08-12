@@ -11,7 +11,8 @@
     castName: $('#cast-name'), castHint: $('#cast-hint'), health: $('#health-fill'), healthValue: $('#health-value'),
     focus: $('#focus-fill'), focusValue: $('#focus-value'), toast: $('#toast'), combo: $('#combo'), damage: $('#damage-flash'),
     tutorial: $('#tutorial'), pause: $('#pause'), ending: $('#ending'), fallback: $('#fallback'),
-    cameraMode: $('#camera-mode'), cameraButton: $('#camera-btn'), mastery: $('#mastery')
+    cameraMode: $('#camera-mode'), cameraButton: $('#camera-btn'), mastery: $('#mastery'), runstats: $('#runstats'),
+    kills: $('#kill-count'), relics: $('#relic-count'), depth: $('#depth-count')
   };
 
   const ELEMENTS = {
@@ -40,7 +41,7 @@
 
   let renderer, scene, camera, clock, groundPlane, player, keeper, wheel, furnace, gate, gateGlow;
   let furnaceLight, playerLight, moonLight, earthField, aimRune, castBeam;
-  const world = { water: null, fire: null, smoke: null, steam: null, air: null, sparks: null, motes: null, enemies: [], ruins: [], vfx: [], machineRunes: [], shrines: [], beacon: null };
+  const world = { water: null, fire: null, smoke: null, steam: null, air: null, sparks: null, motes: null, enemies: [], mobs: [], loot: [], ruins: [], vfx: [], machineRunes: [], shrines: [], beacon: null };
   const input = { keys: {}, cast: false, focus: false, focusCharge: 0, yaw: 0, pitch: -0.22, pointerLocked: false,
     distance: 11, shoulder: 1, freeCam: false, freeSpeed: 12, dashQueued: false };
   const state = {
@@ -49,7 +50,8 @@
     keeperStagger: 0, keeperAwake: false, gateOpen: 0, combos: 0, casts: 0, lastSave: 0, toastTimer: 0,
     objective: 0, tutorialSeen: false, checkpoint: new THREE.Vector3(0, 0, 27), muted: false,
     moveVelocity: new THREE.Vector3(), dashCd: 0, maxEnergy: 100, keeperPhase: 1,
-    masteries: {water:0,fire:0,air:0,earth:0}, masteryDone: {water:false,fire:false,air:false,earth:false}
+    masteries: {water:0,fire:0,air:0,earth:0}, masteryDone: {water:false,fire:false,air:false,earth:false},
+    dungeonKills: 0, relics: 0, dungeonWave: -1
   };
 
   function makeNoiseTexture(kind, base, accent, size = 128) {
@@ -111,7 +113,7 @@
       this.mesh=new THREE.InstancedMesh(new THREE.DodecahedronGeometry(.18,0),material,max); this.mesh.castShadow=true;this.mesh.receiveShadow=true;this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);scene.add(this.mesh);this.cursor=0;
     }
     spawn(pos,vel,life=3,scale=1){const p=this.items[this.cursor++%this.max];p.alive=true;p.p.copy(pos);p.v.copy(vel);p.life=life;p.scale=scale;p.spin.set(rand(-5,5),rand(-5,5),rand(-5,5));return p;}
-    update(dt){for(let i=0;i<this.max;i++){const p=this.items[i];if(p.alive){p.life-=dt;p.v.y-=12*dt;p.p.addScaledVector(p.v,dt);if(p.p.y<.16){p.p.y=.16;p.v.y=Math.abs(p.v.y)*.28;p.v.x*=.72;p.v.z*=.72;if(p.v.lengthSq()<.18)p.life-=dt*4;}if(state.keeperAwake&&keeper&&p.p.distanceToSquared(tempV2.copy(keeper.position).setY(keeper.position.y+3))<12){damageKeeper(4.5*p.scale,'earth');p.alive=false;}if(p.life<=0)p.alive=false;}dummy.position.set(p.alive?p.p.x:9999,p.alive?p.p.y:9999,p.alive?p.p.z:9999);dummy.rotation.x+=p.spin.x*dt;dummy.rotation.y+=p.spin.y*dt;dummy.rotation.z+=p.spin.z*dt;dummy.scale.setScalar(p.scale);dummy.updateMatrix();this.mesh.setMatrixAt(i,dummy.matrix);}this.mesh.instanceMatrix.needsUpdate=true;}
+    update(dt){for(let i=0;i<this.max;i++){const p=this.items[i];if(p.alive){p.life-=dt;p.v.y-=12*dt;p.p.addScaledVector(p.v,dt);if(p.p.y<.16){p.p.y=.16;p.v.y=Math.abs(p.v.y)*.28;p.v.x*=.72;p.v.z*=.72;if(p.v.lengthSq()<.18)p.life-=dt*4;}if(damageMobsAt(p.p,4.5*p.scale,'earth',2.4))p.alive=false;if(state.keeperAwake&&keeper&&p.p.distanceToSquared(tempV2.copy(keeper.position).setY(keeper.position.y+3))<12){damageKeeper(4.5*p.scale,'earth');p.alive=false;}if(p.life<=0)p.alive=false;}dummy.position.set(p.alive?p.p.x:9999,p.alive?p.p.y:9999,p.alive?p.p.z:9999);dummy.rotation.x+=p.spin.x*dt;dummy.rotation.y+=p.spin.y*dt;dummy.rotation.z+=p.spin.z*dt;dummy.scale.setScalar(p.scale);dummy.updateMatrix();this.mesh.setMatrixAt(i,dummy.matrix);}this.mesh.instanceMatrix.needsUpdate=true;}
     clear(){this.items.forEach(p=>p.alive=false);}
   }
   function makeRune(x,z,color,scale=1){const material=new THREE.MeshBasicMaterial({color,transparent:true,opacity:.18,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide});const rune=new THREE.Mesh(new THREE.RingGeometry(1.8*scale,2.05*scale,48),material);rune.rotation.x=-Math.PI/2;rune.position.set(x,.08,z);scene.add(rune);world.machineRunes.push(rune);return rune;}
@@ -196,11 +198,33 @@
     const bowl=new THREE.Mesh(new THREE.TorusGeometry(2.2,.28,9,24),bronze);bowl.position.set(0,1.5,-24);bowl.rotation.x=Math.PI/2;scene.add(bowl);
     const bowlDisk=new THREE.Mesh(new THREE.CircleGeometry(2.15,24),mat({color:0x163c3f,emissive:0x0f6f71,emissiveIntensity:.2,transparent:true,opacity:.75}));bowlDisk.position.set(0,1.5,-24);bowlDisk.rotation.x=-Math.PI/2;scene.add(bowlDisk);world.bowl=bowlDisk;
 
+    buildDungeon(stone,bronze,ceramic);
     buildShrines(stone,bronze);
     buildPlayer(ceramic,wood,metal);
     buildKeeper(ceramic,bronze,stone);
     buildParticles(stone);
   }
+
+  function buildDungeon(stone,bronze,ceramic){
+    for(const z of [21,3,-15]){for(let x=-39;x<=39;x+=6.5){if(Math.abs(x)<5.5)continue;const wall=box(5.8,rand(3.2,6.2),1.4,stone,x,2.2,z);wall.rotation.y=rand(-.035,.035);}const arch=new THREE.Mesh(new THREE.TorusGeometry(6,.62,9,30,Math.PI),bronze);arch.position.set(0,6,z);arch.rotation.z=Math.PI;arch.castShadow=true;scene.add(arch);}
+    for(const [x,z,color] of [[-7,20,0x55d9ff],[7,20,0x55d9ff],[-7,2,0xff6a3d],[7,2,0xff6a3d],[-7,-16,0xc6fff1],[7,-16,0xc6fff1]]){const sconce=new THREE.Mesh(new THREE.OctahedronGeometry(.32),new THREE.MeshStandardMaterial({color,emissive:color,emissiveIntensity:2,roughness:.15}));sconce.position.set(x,3,z);scene.add(sconce);const light=new THREE.PointLight(color,.8,9,2);light.position.copy(sconce.position);scene.add(light);}
+    [['water',-12,14,0],['earth',12,14,0],['fire',-13,-2,1],['air',13,-2,1],['earth',-12,-20,2],['fire',12,-20,2]].forEach(v=>spawnGlassling(v[1],v[2],v[3],v[0],ceramic));
+  }
+
+  function spawnGlassling(x,z,stage,affinity,ceramic){
+    const color=ELEMENTS[affinity].color,group=new THREE.Group();group.position.set(x,0,z);group.visible=false;scene.add(group);const core=new THREE.Mesh(new THREE.OctahedronGeometry(.58),new THREE.MeshStandardMaterial({color,emissive:color,emissiveIntensity:1.25,roughness:.2,transparent:true,opacity:.88}));core.position.y=1.35;group.add(core);const shell=new THREE.Mesh(new THREE.DodecahedronGeometry(1.05,0),ceramic.clone());shell.material.transparent=true;shell.material.opacity=.42;shell.position.y=1.35;shell.castShadow=true;group.add(shell);const ring=new THREE.Mesh(new THREE.TorusGeometry(1.22,.09,7,22),new THREE.MeshBasicMaterial({color,transparent:true,opacity:.48}));ring.position.y=1.35;ring.rotation.x=Math.PI/2;group.add(ring);world.mobs.push({group,core,ring,stage,affinity,hp:24+stage*8,maxHp:24+stage*8,active:false,attack:rand(.3,1.1),seed:rand(0,10)});
+  }
+
+  function activateDungeonWave(stage){
+    if(stage<=state.dungeonWave)return;state.dungeonWave=stage;let count=0;world.mobs.forEach(m=>{if(m.stage===stage&&!m.active&&m.hp>0){m.active=true;m.group.visible=true;count++;}});if(count){const names=['THE FLOODED VESTIBULE','THE CINDER GALLERY','THE PRESSURE CRYPT'];reaction(names[stage],`${count} glasslings stir in the dark`,1);toast('Clear the chamber or bend past its guardians.');}
+  }
+
+  function spawnRelic(pos,color){
+    const group=new THREE.Group(),gem=new THREE.Mesh(new THREE.OctahedronGeometry(.34),new THREE.MeshStandardMaterial({color,emissive:color,emissiveIntensity:1.8,roughness:.12})),ring=new THREE.Mesh(new THREE.TorusGeometry(.55,.055,6,20),new THREE.MeshBasicMaterial({color,transparent:true,opacity:.55}));gem.position.y=.65;ring.position.y=.65;ring.rotation.x=Math.PI/2;group.add(gem,ring);group.position.copy(pos).setY(0);scene.add(group);world.loot.push({group,gem,ring,seed:rand(0,10)});
+  }
+
+  function defeatMob(m){m.active=false;m.hp=0;scene.remove(m.group);state.dungeonKills++;spawnRelic(m.group.position,ELEMENTS[m.affinity].color);impactBurst(m.group.position.clone().setY(1),ELEMENTS[m.affinity].color,1.4);audio.reaction();}
+  function damageMobsAt(pos,amount,type,radius=2.2){let hit=false;for(const m of world.mobs)if(m.active&&m.group.position.distanceToSquared(pos)<radius*radius){let mult=m.affinity===type?.55:1;if((m.affinity==='fire'&&type==='water')||(m.affinity==='earth'&&type==='air'))mult=1.65;m.hp-=amount*mult;m.core.scale.setScalar(1+Math.min(.45,amount*.08));if(m.hp<=0)defeatMob(m);hit=true;}return hit;}
 
   function buildShrines(stone,bronze){
     SHRINE_DEFS.forEach((def,index)=>{
@@ -295,8 +319,8 @@
   }
 
   function startGame(){
-    audio.init();UI.boot.classList.remove('active');[UI.topbar,UI.quest,UI.elements,UI.vitals,UI.reticle,UI.castReadout,UI.mastery].forEach(x=>x.classList.remove('hidden'));
-    if(!state.tutorialSeen)UI.tutorial.classList.remove('hidden');state.running=true;state.paused=false;clock.start();canvas.requestPointerLock?.();toast('The courtyard remembers your footsteps.');audio.tone(220,.7,'sine',.06);updateHUD();
+    audio.init();UI.boot.classList.remove('active');[UI.topbar,UI.quest,UI.elements,UI.vitals,UI.reticle,UI.castReadout,UI.mastery,UI.runstats].forEach(x=>x.classList.remove('hidden'));
+    if(!state.tutorialSeen)UI.tutorial.classList.remove('hidden');state.running=true;state.paused=false;clock.start();activateDungeonWave(0);canvas.requestPointerLock?.();toast('The vault seals behind you. Glasslings stir ahead.');audio.tone(220,.7,'sine',.06);updateHUD();
   }
 
   function setPaused(v){if(!state.running||state.ended)return;state.paused=v;input.cast=false;input.focus=false;UI.pause.classList.toggle('active',v);if(!v){clock.getDelta();canvas.requestPointerLock?.();}else document.exitPointerLock?.();}
@@ -334,7 +358,7 @@
 
   function applyAirForce(origin,target,power){
     const dir=target.clone().sub(origin).normalize();for(const field of [world.water,world.fire,world.steam,world.smoke])for(const p of field.items)if(p.alive){const to=p.p.clone().sub(origin),along=to.dot(dir);if(along>0&&along<AIM_RANGE&&to.clone().addScaledVector(dir,-along).length()<5.5){p.v.addScaledVector(dir,power*28);p.v.y+=power*2;}}
-    if(state.keeperAwake&&dist2(target,keeper.position)<5){state.keeperStagger=Math.max(state.keeperStagger,.35);damageKeeper(power*1.8,'air');}
+    damageMobsAt(target,power*2.4,'air',5.5);if(state.keeperAwake&&dist2(target,keeper.position)<5){state.keeperStagger=Math.max(state.keeperStagger,.35);damageKeeper(power*1.8,'air');}
   }
 
   function releaseFocus(){
@@ -380,14 +404,14 @@
       if(p.p.y<.12){if(p.v.y<-6&&Math.random()<.07)impactBurst(p.p,0x55d9ff,.35);p.p.y=.12;p.v.y=Math.abs(p.v.y)*.22;p.v.x*=.94;p.v.z*=.94;p.life-=d*.5;}
       if(p.p.distanceToSquared(wheelPos)<18){state.wheel=clamp(state.wheel+d*(1.1+Math.min(3,p.v.length()*.15)),0,100);p.v.z-=2*d;}
       if(state.keeperAwake&&p.p.distanceToSquared(keeper.position.clone().add(new THREE.Vector3(0,3,0)))<8){state.keeperWet=clamp(state.keeperWet+d*2.4,0,5);damageKeeper(d*.38,'water');}
-      if(p.p.distanceToSquared(furnacePos)<14&&state.heat>8){spawnSteam(p.p,p.v);p.life=0;reaction('FLASH STEAM','Water becomes pressure',.18);}
+      damageMobsAt(p.p,d*.9,'water',1.8);if(p.p.distanceToSquared(furnacePos)<14&&state.heat>8){spawnSteam(p.p,p.v);p.life=0;reaction('FLASH STEAM','Water becomes pressure',.18);}
       return true;
     });
     world.fire.update(dt,(p,d)=>{
       p.v.multiplyScalar(Math.pow(.78,d));p.v.y+=3.8*d;p.v.x+=Math.sin(p.seed+p.age*9)*2*d;p.p.addScaledVector(p.v,d);
       if(Math.random()<d*2)world.smoke.spawn(p.p,p.v.clone().multiplyScalar(.12).add(new THREE.Vector3(0,.7,0)),rand(1.5,3));
       if(p.p.distanceToSquared(furnacePos)<18){state.heat=clamp(state.heat+d*2.2,0,100);p.life+=d*.5;}
-      if(state.keeperAwake&&p.p.distanceToSquared(keeper.position.clone().add(new THREE.Vector3(0,3,0)))<10){if(state.keeperWet>.25){spawnSteam(p.p,p.v);state.keeperWet=Math.max(0,state.keeperWet-d*4);damageKeeper(d*6.2,'thermal');reaction('THERMAL SHOCK','Heat fractures soaked ceramic',.22);}else{state.keeperHeat=clamp(state.keeperHeat+d*2,0,5);damageKeeper(d*.7,'fire');}}
+      damageMobsAt(p.p,d*2.2,'fire',2);if(state.keeperAwake&&p.p.distanceToSquared(keeper.position.clone().add(new THREE.Vector3(0,3,0)))<10){if(state.keeperWet>.25){spawnSteam(p.p,p.v);state.keeperWet=Math.max(0,state.keeperWet-d*4);damageKeeper(d*6.2,'thermal');reaction('THERMAL SHOCK','Heat fractures soaked ceramic',.22);}else{state.keeperHeat=clamp(state.keeperHeat+d*2,0,5);damageKeeper(d*.7,'fire');}}
       return p.p.y<14;
     });
     world.smoke.update(dt,(p,d)=>{p.v.y+=.38*d;p.v.x+=Math.sin(p.seed+p.age)*.18*d;p.v.multiplyScalar(Math.pow(.82,d));p.p.addScaledVector(p.v,d);return p.p.y<18;});
@@ -410,12 +434,16 @@
   }
   function spawnSteam(pos,vel){for(let i=0;i<3;i++)world.steam.spawn(pos,new THREE.Vector3(vel.x*.8+rand(-.8,.8),vel.y*.45+rand(.5,1.5),vel.z*.8+rand(-.8,.8)),rand(PRESSURE_FLOW.lifeMin,PRESSURE_FLOW.lifeMax));}
 
+  function updateDungeon(dt){
+    for(const m of world.mobs){if(!m.active)continue;m.core.scale.lerp(new THREE.Vector3(1,1,1),dt*8);m.core.rotation.y+=dt*2.4;m.ring.rotation.z+=dt*(m.stage%2?1.3:-1.3);m.group.position.y=Math.sin(state.time*2.4+m.seed)*.18;const d=dist2(m.group.position,player.position);if(!input.freeCam&&d<24){if(d>2.2){const dir=tempV.copy(player.position).sub(m.group.position).setY(0).normalize();m.group.position.addScaledVector(dir,dt*(1.25+m.stage*.2));m.group.rotation.y=Math.atan2(dir.x,dir.z);}else{m.attack-=dt;if(m.attack<=0){hurtPlayer(6+m.stage*2);m.attack=1.15;camera.userData.shake=.18;}}}}
+    for(let i=world.loot.length-1;i>=0;i--){const l=world.loot[i];l.gem.rotation.y+=dt*2.8;l.ring.rotation.z+=dt;l.group.position.y=Math.sin(state.time*3+l.seed)*.16;if(dist2(l.group.position,player.position)<2.2){scene.remove(l.group);world.loot.splice(i,1);state.relics++;state.health=clamp(state.health+18,0,100);state.energy=state.maxEnergy;toast('Stormglass relic claimed — body and focus restored.');audio.chord();}}
+  }
   function updateMachines(dt){
     const wheelTarget=state.wheel>0?.65+state.wheel*.02:0;wheel.rotation.z-=dt*wheelTarget;
     state.heat=Math.max(0,state.heat-dt*(state.heat>=100?.05:.35));furnaceLight.intensity=lerp(furnaceLight.intensity,state.heat/100*5,dt*5);furnace.userData.mouth.material.emissiveIntensity=.4+state.heat/22;
     const pulse=.7+Math.sin(state.time*5)*.25;gateGlow.intensity=state.pressure/100*3*pulse;world.bowl.material.emissiveIntensity=.2+state.pressure/18;
-    if(state.wheel>=100&&state.objective<1){state.objective=1;state.checkpoint.set(-20,0,-2);toast('The wheel turns. The old veins fill.');reaction('CURRENT RESTORED','The western mechanism wakes',1);audio.chord();save();}
-    if(state.heat>=99.5&&state.objective<2){state.objective=2;state.checkpoint.set(20,0,-2);toast('Use AIR to drive pale steam into the cyan bowl beneath the north gate.');reaction('FURNACE KINDLED','Steam now follows the pressure current north',1);audio.chord();save();}
+    if(state.wheel>=100&&state.objective<1){state.objective=1;state.checkpoint.set(-20,0,-2);activateDungeonWave(1);toast('The wheel turns. The Cinder Gallery opens.');reaction('CURRENT RESTORED','A deeper chamber answers',1);audio.chord();save();}
+    if(state.heat>=99.5&&state.objective<2){state.objective=2;state.checkpoint.set(20,0,-2);activateDungeonWave(2);toast('Use AIR to drive pale steam into the cyan bowl beneath the north gate.');reaction('FURNACE KINDLED','The Pressure Crypt stirs below',1);audio.chord();save();}
     if(state.pressure>=99.5&&state.gateOpen<.01){state.objective=3;toast('Pressure finds the lock. Something wakes beyond.');reaction('PRESSURE RELEASE','The north seal is opening',1);audio.chord();save();}
     if(state.objective>=3&&state.gateOpen<1){state.gateOpen=clamp(state.gateOpen+dt*.21,0,1);gate.position.y=easeInOut(state.gateOpen)*12;if(state.gateOpen>.58&&!state.keeperAwake)wakeKeeper();}
   }
@@ -444,13 +472,13 @@
     let mult=state.masteryDone.fire&&(type==='fire'||type==='thermal')?1.3:1;if(type==='earth'&&state.keeperWet>.3){mult*=2.2;state.keeperMud=2.6;reaction('HEAVY MUD','Wet ceramic yields to stone',.35);}if(type==='earth'&&state.keeperHeat>.35){mult*=1.8;reaction('CLAY BREAK','Heat and impact split the shell',.35);}if(type==='air'&&state.keeperHeat>.4){mult*=2.1;reaction('FIRESTORM','Air drives flame through every crack',.35);}
     state.keeperHealth=clamp(state.keeperHealth-amount*mult,0,100);if(amount*mult>2){camera.userData.shake=Math.min(.5,(camera.userData.shake||0)+.08);impactBurst(keeper.position.clone().add(new THREE.Vector3(rand(-1,1),rand(1.5,5.5),rand(-1,1))),ELEMENTS[type==='thermal'?'fire':type]?.color||0xffffff,clamp(amount*.08,.45,1.4));}if(state.keeperHealth<=0)finishGame();
   }
-  function hurtPlayer(amount){if(state.ended)return;amount*=state.masteryDone.earth?.72:1;state.health=clamp(state.health-amount,0,100);UI.damage.classList.add('hit');setTimeout(()=>UI.damage.classList.remove('hit'),100);audio.hurt();if(state.health<=0){state.health=100;state.energy=state.maxEnergy;player.position.copy(state.checkpoint);world.enemies.forEach(e=>scene.remove(e.mesh));world.enemies.length=0;toast('The courtyard gathers you back together.');}}
+  function hurtPlayer(amount){if(state.ended)return;amount*=state.masteryDone.earth?.72:1;state.health=clamp(state.health-amount,0,100);UI.damage.classList.add('hit');setTimeout(()=>UI.damage.classList.remove('hit'),100);audio.hurt();if(state.health<=0){state.health=100;state.energy=state.maxEnergy;player.position.copy(state.checkpoint);world.enemies.forEach(e=>scene.remove(e.mesh));world.enemies.length=0;toast('The vault gathers you back at the last chamber seal.');}}
 
   let reactionLock=0;
   function reaction(title,sub,minGap=.5){if(reactionLock>0)return;reactionLock=minGap;state.combos++;UI.combo.querySelector('strong').textContent=title;UI.combo.querySelector('span').textContent=sub.toUpperCase();UI.combo.classList.remove('combo-show');void UI.combo.offsetWidth;UI.combo.classList.add('combo-show');audio.reaction();}
   function toast(text){UI.toast.textContent=text;UI.toast.classList.remove('show');void UI.toast.offsetWidth;UI.toast.classList.add('show');}
 
-  function finishGame(){state.ended=true;state.running=false;document.exitPointerLock?.();world.enemies.forEach(e=>scene.remove(e.mesh));world.enemies.length=0;setTimeout(()=>{UI.ending.classList.add('active');$('#end-time').textContent=formatTime(state.time);$('#end-combos').textContent=state.combos;},1100);try{const old=JSON.parse(localStorage.getItem(SAVE_KEY)||'{}');localStorage.setItem(SAVE_KEY,JSON.stringify({completed:true,best:old.best?Math.min(old.best,state.time):state.time,tutorialSeen:true}));}catch(e){}audio.win();}
+  function finishGame(){state.ended=true;state.running=false;document.exitPointerLock?.();world.enemies.forEach(e=>scene.remove(e.mesh));world.enemies.length=0;setTimeout(()=>{UI.ending.classList.add('active');$('#end-time').textContent=formatTime(state.time);$('#end-combos').textContent=state.combos;$('#end-relics').textContent=state.relics;},1100);try{const old=JSON.parse(localStorage.getItem(SAVE_KEY)||'{}');localStorage.setItem(SAVE_KEY,JSON.stringify({completed:true,best:old.best?Math.min(old.best,state.time):state.time,tutorialSeen:true}));}catch(e){}audio.win();}
   function formatTime(s){const m=Math.floor(s/60),ss=Math.floor(s%60);return `${String(m).padStart(2,'0')}:${String(ss).padStart(2,'0')}`;}
   function save(){try{localStorage.setItem(SAVE_KEY,JSON.stringify({completed:false,tutorialSeen:state.tutorialSeen,wheel:state.wheel,heat:state.heat,pressure:state.pressure}));}catch(e){}}
   function load(){try{const s=JSON.parse(localStorage.getItem(SAVE_KEY)||'{}');state.tutorialSeen=!!s.tutorialSeen;}catch(e){}}
@@ -459,10 +487,11 @@
     const vals=[state.wheel,state.heat,state.pressure,100-state.keeperHealth],ids=['water','fire','steam','keeper'];ids.forEach((id,i)=>{$(`#${id}-progress`).style.width=`${vals[i]}%`;const out=$(`#${id}-value`);out.textContent=id==='keeper'&&!state.keeperAwake?'LOCKED':`${Math.round(vals[i])}%`;const row=$(`.quest-row[data-quest=${id}]`);row.classList.toggle('active',i===state.objective);row.classList.toggle('done',vals[i]>=99.5);});
     const objectives=['Wake the water wheel','Kindle the eastern furnace','Guide pale steam into the cyan pressure bowl','Break the Keeper with compound reactions'];UI.objective.textContent=objectives[Math.min(3,state.objective)];
     UI.health.style.width=`${state.health}%`;UI.healthValue.textContent=Math.ceil(state.health);UI.focus.style.width=`${state.energy/state.maxEnergy*100}%`;UI.focusValue.textContent=Math.ceil(state.energy);reactionLock=Math.max(0,reactionLock-.05);
+    UI.kills.textContent=state.dungeonKills;UI.relics.textContent=state.relics;UI.depth.textContent=['I','II','III','IV'][Math.min(3,state.objective)];
     SHRINE_DEFS.forEach(def=>{const row=$(`[data-mastery=${def.key}]`),value=state.masteries[def.key];row.querySelector('i').style.width=`${value}%`;row.querySelector('output').textContent=`${Math.round(value)}%`;row.classList.toggle('done',state.masteryDone[def.key]);});
   }
 
-  function simulate(dt){state.time+=dt;if(input.freeCam)updateFreeCamera(dt);else updatePlayer(dt);updateParticles(dt);updateShrines(dt);updateMachines(dt);updateKeeper(dt);if(!input.freeCam)updateCamera(dt);updateVfx(dt);if(state.time-state.lastSave>12){state.lastSave=state.time;save();}}
+  function simulate(dt){state.time+=dt;if(input.freeCam)updateFreeCamera(dt);else updatePlayer(dt);updateParticles(dt);updateShrines(dt);updateDungeon(dt);updateMachines(dt);updateKeeper(dt);if(!input.freeCam)updateCamera(dt);updateVfx(dt);if(state.time-state.lastSave>12){state.lastSave=state.time;save();}}
   let accumulator=0,last=performance.now();
   function frame(now){requestAnimationFrame(frame);if(!renderer)return;const raw=Math.min(.05,(now-last)/1000);last=now;if(state.running&&!state.paused&&!state.ended){accumulator+=raw;while(accumulator>=1/60){simulate(1/60);accumulator-=1/60;}updateHUD();}else if(player&&!input.freeCam)updateCamera(raw);renderer.render(scene,camera);}
 
