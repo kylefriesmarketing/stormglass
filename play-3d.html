@@ -9,11 +9,20 @@
   <link rel="preload" href="assets/vault-floor.jpg" as="image">
   <link rel="preload" href="assets/elemental-mural.jpg" as="image">
   <title>STORMGLASS — The Sunken Vault</title>
-  <link rel="stylesheet" href="stormglass-3d.css?v=10">
+  <link rel="stylesheet" href="stormglass-3d.css?v=11">
 </head>
 <body>
   <main id="game-shell">
-    <canvas id="world" aria-label="Stormglass three-dimensional game world"></canvas>
+    <canvas id="world" tabindex="0" aria-label="Stormglass three-dimensional game world"></canvas>
+    <section id="touch-controls" class="hud hidden" aria-label="On-screen game controls">
+      <div class="move-pad">
+        <button data-key="KeyW" aria-label="Move forward">▲</button>
+        <button data-key="KeyA" aria-label="Move left">◀</button>
+        <button data-key="KeyS" aria-label="Move backward">▼</button>
+        <button data-key="KeyD" aria-label="Move right">▶</button>
+      </div>
+      <div class="action-pad"><button data-action="dash">DASH</button><button data-action="cast">CAST</button><button data-action="focus">BURST</button></div>
+    </section>
 
     <section id="boot" class="screen active" aria-live="polite">
       <div class="boot-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
@@ -23,7 +32,7 @@
       <div class="load-track"><span id="load-fill"></span></div>
       <p id="load-label">Tempering the elements…</p>
       <button id="enter" class="primary" disabled>DESCEND INTO THE VAULT</button>
-      <p class="boot-note">Headphones recommended · Desktop and touch controls</p>
+      <p class="boot-note">Headphones recommended · Desktop and touch controls <span id="legacy-note"></span></p>
     </section>
 
     <header id="topbar" class="hud hidden">
@@ -32,6 +41,7 @@
       <div class="top-actions">
         <span id="camera-mode"><kbd>C</kbd> FREE CAMERA</span>
         <button id="camera-btn" class="icon-btn" aria-label="Toggle free camera">CAM</button>
+        <button id="controls-btn" class="icon-btn" aria-label="Toggle on-screen controls">CTL</button>
         <button id="pause-btn" class="icon-btn" aria-label="Pause">Ⅱ</button>
       </div>
     </header>
@@ -74,6 +84,7 @@
       <span><small>GLASSLINGS</small><b id="kill-count">0</b></span>
       <span><small>RELICS</small><b id="relic-count">0</b></span>
       <span><small>DEPTH</small><b id="depth-count">I</b></span>
+      <span><small>BINDING</small><b id="level-count">1</b></span>
     </aside>
 
     <section id="vitals" class="hud hidden">
@@ -95,6 +106,14 @@
       <p>Aim freely through the vault at long range. Air bends trajectories—and drives pale furnace steam into the cyan bowl beneath the north gate.</p>
     </section>
 
+    <section id="reward" class="screen reward-screen" aria-labelledby="reward-title">
+      <p class="eyebrow">CHAMBER CONQUERED</p>
+      <h2 id="reward-title">The Vault Offers a Binding</h2>
+      <p>Choose one blessing. It will remain woven into your magic for the rest of this descent.</p>
+      <div id="reward-cards" class="reward-cards" role="list"></div>
+      <small class="reward-note">Every choice changes how the next chamber plays.</small>
+    </section>
+
     <section id="pause" class="screen modal">
       <p class="eyebrow">THE STORM HOLDS ITS BREATH</p>
       <h2>Paused</h2>
@@ -108,7 +127,7 @@
       <p class="eyebrow">THE INSTRUMENT REMEMBERS</p>
       <h2>The Storm Answers</h2>
       <p>You did not command the elements. You listened closely enough for them to move together.</p>
-      <div class="end-stats"><span><b id="end-time">00:00</b><small>RUN TIME</small></span><span><b id="end-combos">0</b><small>REACTIONS</small></span><span><b id="end-relics">0</b><small>RELICS</small></span></div>
+      <div class="end-stats"><span><b id="end-time">00:00</b><small>RUN TIME</small></span><span><b id="end-combos">0</b><small>REACTIONS</small></span><span><b id="end-relics">0</b><small>RELICS</small></span><span><b id="end-legacy">+0</b><small>STORMGLASS EARNED</small></span></div>
       <button id="again" class="primary">BEND AGAIN</button>
       <span class="credit">A DIRTY BOY DEVS EXPERIMENT</span>
     </section>
@@ -120,6 +139,6 @@
     </section>
   </main>
   <script src="lib/three.min.js"></script>
-  <script src="stormglass-3d.js?v=10"></script>
+  <script src="stormglass-3d.js?v=11"></script>
 </body>
 </html>

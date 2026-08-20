@@ -12,7 +12,8 @@
     focus: $('#focus-fill'), focusValue: $('#focus-value'), toast: $('#toast'), combo: $('#combo'), damage: $('#damage-flash'),
     tutorial: $('#tutorial'), pause: $('#pause'), ending: $('#ending'), fallback: $('#fallback'),
     cameraMode: $('#camera-mode'), cameraButton: $('#camera-btn'), mastery: $('#mastery'), runstats: $('#runstats'),
-    kills: $('#kill-count'), relics: $('#relic-count'), depth: $('#depth-count')
+    kills: $('#kill-count'), relics: $('#relic-count'), depth: $('#depth-count'), level: $('#level-count'), reward: $('#reward'), rewardCards: $('#reward-cards'),
+    touchControls: $('#touch-controls'), controlsButton: $('#controls-btn'), legacyNote: $('#legacy-note')
   };
 
   const ELEMENTS = {
@@ -21,6 +22,24 @@
     air: { color: 0xc6fff1, name: 'AIR', hint: 'BEND THE FLOW' },
     earth: { color: 0xd2a861, name: 'EARTH', hint: 'GIVE FORCE A BODY' }
   };
+  const REWARD_DEFS = {
+    torrent:{icon:'≈',name:'Torrent Crown',desc:'+35% water force and damage',apply:u=>u.water*=1.35},
+    wildfire:{icon:'△',name:'Wildfire Heart',desc:'+35% fire damage and reaction heat',apply:u=>u.fire*=1.35},
+    tailwind:{icon:'◌',name:'Tailwind Step',desc:'+20% movement speed; dashes cost 35% less',apply:u=>{u.move*=1.2;u.dashCost*=.65;}},
+    stonehide:{icon:'◇',name:'Stonehide',desc:'+30 maximum body and 18% damage resistance',apply:u=>{state.maxHealth+=30;state.health+=30;u.defense*=.82;}},
+    reservoir:{icon:'✦',name:'Deep Reservoir',desc:'+30 maximum focus and faster recovery',apply:u=>{state.maxEnergy+=30;state.energy=state.maxEnergy;u.regen*=1.18;}},
+    focuslens:{icon:'◎',name:'Focus Lens',desc:'Focus charges 45% faster and bursts cost less',apply:u=>{u.focus*=1.45;u.burstCost*=.7;}},
+    stormweave:{icon:'ϟ',name:'Stormweave',desc:'+20% damage with every element',apply:u=>u.damage*=1.2},
+    reclaimer:{icon:'◆',name:'Relic Reclaimer',desc:'Relics restore more; kills mend 3 body',apply:u=>{u.relicHeal+=12;u.killHeal=3;}},
+    prism:{icon:'✧',name:'Prismatic Binding',desc:'+16% power to all four elements',apply:u=>{u.water*=1.16;u.fire*=1.16;u.air*=1.16;u.earth*=1.16;}}
+  };
+  const REWARD_SETS = [
+    ['torrent','tailwind','stonehide'],
+    ['wildfire','reservoir','reclaimer'],
+    ['focuslens','stormweave','prism']
+  ];
+  const CHAMBER_NAMES=['FLOODED VESTIBULE','CINDER GALLERY','PRESSURE CRYPT','TEMPEST SANCTUM'];
+  const LEGACY_KEY='stormglass-legacy';
   const ARENA = { minX:-44, maxX:44, minZ:-54, maxZ:36, gateZ:-29.7, keeperZ:-43 };
   const AIM_RANGE = 38;
   const PRESSURE_FLOW = { intake:new THREE.Vector3(0,2,-24), pullRadius:40, captureRadius:7, pull:8, captureRate:1.65, lifeMin:7, lifeMax:10 };
@@ -41,7 +60,7 @@
 
   let renderer, scene, camera, clock, groundPlane, player, keeper, wheel, furnace, gate, gateGlow;
   let furnaceLight, playerLight, moonLight, earthField, aimRune, castBeam;
-  const world = { water: null, fire: null, smoke: null, steam: null, air: null, sparks: null, motes: null, enemies: [], mobs: [], loot: [], ruins: [], vfx: [], machineRunes: [], shrines: [], lamps: [], beacon: null };
+  const world = { water: null, fire: null, smoke: null, steam: null, air: null, sparks: null, motes: null, enemies: [], mobs: [], loot: [], ruins: [], vfx: [], machineRunes: [], shrines: [], lamps: [], hazards: [], beacon: null };
   const input = { keys: {}, cast: false, focus: false, focusCharge: 0, yaw: 0, pitch: -0.22, pointerLocked: false,
     distance: 11, shoulder: 1, freeCam: false, freeSpeed: 12, dashQueued: false };
   const state = {
@@ -49,9 +68,11 @@
     wheel: 0, heat: 0, pressure: 0, keeperHealth: 100, keeperWet: 0, keeperHeat: 0, keeperMud: 0,
     keeperStagger: 0, keeperAwake: false, gateOpen: 0, combos: 0, casts: 0, lastSave: 0, toastTimer: 0,
     objective: 0, tutorialSeen: false, checkpoint: new THREE.Vector3(0, 0, 27), muted: false,
-    moveVelocity: new THREE.Vector3(), dashCd: 0, maxEnergy: 100, keeperPhase: 1,
+    moveVelocity: new THREE.Vector3(), dashCd: 0, maxEnergy: 100, maxHealth: 100, keeperPhase: 1,
     masteries: {water:0,fire:0,air:0,earth:0}, masteryDone: {water:false,fire:false,air:false,earth:false},
-    dungeonKills: 0, relics: 0, dungeonWave: -1
+    dungeonKills: 0, relics: 0, dungeonWave: -1, level: 1, rewardOpen: false, rewardStage: -1,
+    chamberCleared: [false,false,false], claimedRewards: [], legacyEarned: 0, legacyRank: 0, legacyTotal: 0,
+    upgrades: {damage:1,water:1,fire:1,air:1,earth:1,move:1,dashCost:1,defense:1,regen:1,focus:1,burstCost:1,relicHeal:18,killHeal:0}
   };
 
   function makeNoiseTexture(kind, base, accent, size = 128) {
@@ -254,22 +275,50 @@
     for(const [w,h,x,y] of [[25,1,0,21.7],[25,1,0,-1.7],[1,24,-12,10],[1,24,12,10]]){const frame=box(w,h,.8,bronze,x,y,-53);frame.castShadow=true;}
     createLamp(-10,12,-45,0x55d9ff,1.05);createLamp(10,12,-45,0xff9b54,.92);
     for(let i=0;i<4;i++){const step=box(18-i*1.3,.32,2.2,stone,0,.16+i*.28,-35.8-i*1.5);step.receiveShadow=true;}
-    [['water',-12,14,0],['earth',12,14,0],['fire',-13,-2,1],['air',13,-2,1],['earth',-12,-20,2],['fire',12,-20,2]].forEach(v=>spawnGlassling(v[1],v[2],v[3],v[0],ceramic));
+    buildLevelHazards(stone,bronze);
+    [['water',-13,15,0],['earth',0,10,0],['air',13,15,0],['fire',-15,-3,1],['air',0,-9,1],['earth',15,-3,1],['earth',-15,-21,2],['fire',-5,-25,2],['water',6,-19,2],['air',15,-24,2]].forEach(v=>spawnGlassling(v[1],v[2],v[3],v[0],ceramic));
+  }
+
+  function buildLevelHazards(stone,bronze){
+    const defs=[
+      {stage:0,type:'surge',color:0x55d9ff,x:-6,z:13,r:3.6,period:4.2,offset:0},
+      {stage:0,type:'surge',color:0x55d9ff,x:7,z:17,r:3.4,period:4.2,offset:2.1},
+      {stage:1,type:'vent',color:0xff6a3d,x:-8,z:-5,r:3.1,period:3.6,offset:.4},
+      {stage:1,type:'vent',color:0xff6a3d,x:8,z:-5,r:3.1,period:3.6,offset:1.6},
+      {stage:1,type:'vent',color:0xff9b54,x:0,z:-11,r:2.8,period:3.6,offset:2.8},
+      {stage:2,type:'gust',color:0xc6fff1,x:-8,z:-22,r:3.5,period:3.2,offset:.2},
+      {stage:2,type:'gust',color:0xc6fff1,x:8,z:-22,r:3.5,period:3.2,offset:1.3},
+      {stage:2,type:'gust',color:0xc6fff1,x:0,z:-27,r:3.2,period:3.2,offset:2.4}
+    ];
+    for(const def of defs){
+      const group=new THREE.Group();group.position.set(def.x,0,def.z);scene.add(group);
+      const plinth=new THREE.Mesh(new THREE.CylinderGeometry(def.r*.72,def.r*.82,.14,24),stone);plinth.position.y=.02;plinth.receiveShadow=true;group.add(plinth);
+      const diskMat=new THREE.MeshBasicMaterial({color:def.color,transparent:true,opacity:.025,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide});
+      const disk=new THREE.Mesh(new THREE.CircleGeometry(def.r,32),diskMat);disk.rotation.x=-Math.PI/2;disk.position.y=.11;group.add(disk);
+      const ringMat=new THREE.MeshBasicMaterial({color:def.color,transparent:true,opacity:.12,blending:THREE.AdditiveBlending,depthWrite:false});
+      const ring=new THREE.Mesh(new THREE.TorusGeometry(def.r*.76,.08,7,36),ringMat);ring.rotation.x=Math.PI/2;ring.position.y=.14;group.add(ring);
+      for(let i=0;i<6;i++){const a=i*Math.PI/3,marker=new THREE.Mesh(new THREE.ConeGeometry(.13,.55,5),bronze);marker.position.set(Math.cos(a)*def.r*.72,.31,Math.sin(a)*def.r*.72);marker.rotation.z=Math.cos(a)*.35;marker.rotation.x=Math.sin(a)*.35;group.add(marker);}
+      world.hazards.push({...def,group,disk,ring,lastHit:-1});
+    }
   }
 
   function spawnGlassling(x,z,stage,affinity,ceramic){
-    const color=ELEMENTS[affinity].color,group=new THREE.Group();group.position.set(x,0,z);group.visible=false;scene.add(group);const core=new THREE.Mesh(new THREE.OctahedronGeometry(.58),new THREE.MeshStandardMaterial({color,emissive:color,emissiveIntensity:1.25,roughness:.2,transparent:true,opacity:.88}));core.position.y=1.35;group.add(core);const shell=new THREE.Mesh(new THREE.DodecahedronGeometry(1.05,0),ceramic.clone());shell.material.transparent=true;shell.material.opacity=.42;shell.position.y=1.35;shell.castShadow=true;group.add(shell);const ring=new THREE.Mesh(new THREE.TorusGeometry(1.22,.09,7,22),new THREE.MeshBasicMaterial({color,transparent:true,opacity:.48}));ring.position.y=1.35;ring.rotation.x=Math.PI/2;group.add(ring);world.mobs.push({group,core,ring,stage,affinity,hp:24+stage*8,maxHp:24+stage*8,active:false,attack:rand(.3,1.1),seed:rand(0,10)});
+    const color=ELEMENTS[affinity].color,group=new THREE.Group();group.position.set(x,0,z);group.visible=false;scene.add(group);const core=new THREE.Mesh(new THREE.OctahedronGeometry(.62),new THREE.MeshStandardMaterial({color,emissive:color,emissiveIntensity:1.65,roughness:.14,transparent:true,opacity:.92}));core.position.y=1.45;group.add(core);const shell=new THREE.Mesh(new THREE.DodecahedronGeometry(1.08,0),ceramic.clone());shell.material.transparent=true;shell.material.opacity=.36;shell.material.roughness=.22;shell.position.y=1.45;shell.castShadow=true;group.add(shell);const ring=new THREE.Mesh(new THREE.TorusGeometry(1.28,.085,7,26),new THREE.MeshBasicMaterial({color,transparent:true,opacity:.62,blending:THREE.AdditiveBlending,depthWrite:false}));ring.position.y=1.45;ring.rotation.x=Math.PI/2;group.add(ring);const shadow=new THREE.Mesh(new THREE.CircleGeometry(1.18,24),new THREE.MeshBasicMaterial({color:0x000000,transparent:true,opacity:.26,depthWrite:false}));shadow.rotation.x=-Math.PI/2;shadow.position.y=.025;group.add(shadow);const shards=[];for(let i=0;i<5;i++){const shard=new THREE.Mesh(new THREE.TetrahedronGeometry(.28+stage*.035),new THREE.MeshStandardMaterial({color,emissive:color,emissiveIntensity:.5,roughness:.32,metalness:.24})),a=i*Math.PI*2/5;shard.position.set(Math.cos(a)*1.55,1.45+Math.sin(i*2.3)*.38,Math.sin(a)*1.55);shard.rotation.set(rand(0,3),rand(0,3),rand(0,3));shard.castShadow=true;group.add(shard);shards.push(shard);}const light=new THREE.PointLight(color,.5,6,2);light.position.y=1.5;group.add(light);world.mobs.push({group,core,ring,shards,light,stage,affinity,hp:24+stage*8,maxHp:24+stage*8,active:false,attack:rand(.3,1.1),seed:rand(0,10)});
   }
 
   function activateDungeonWave(stage){
     if(stage<=state.dungeonWave)return;state.dungeonWave=stage;let count=0;world.mobs.forEach(m=>{if(m.stage===stage&&!m.active&&m.hp>0){m.active=true;m.group.visible=true;count++;}});if(count){const names=['THE FLOODED VESTIBULE','THE CINDER GALLERY','THE PRESSURE CRYPT'];reaction(names[stage],`${count} glasslings stir in the dark`,1);toast('Clear the chamber or bend past its guardians.');}
   }
 
+  function guardiansRemaining(stage=state.dungeonWave){return world.mobs.filter(m=>m.stage===stage&&m.hp>0).length;}
+  function checkChamberClear(){const stage=state.dungeonWave;if(stage<0||stage>2||state.chamberCleared[stage]||guardiansRemaining(stage)>0)return;state.chamberCleared[stage]=true;state.level=stage+2;reaction(`${CHAMBER_NAMES[stage]} CONQUERED`,'The vault yields a binding',1);offerReward(stage);}
+  function offerReward(stage){if(state.ended||state.rewardOpen||state.rewardStage>=stage)return;state.rewardOpen=true;state.rewardStage=stage;state.paused=true;input.cast=false;input.focus=false;audio.stopLoop();document.exitPointerLock?.();UI.rewardCards.replaceChildren();for(const id of REWARD_SETS[stage]){const def=REWARD_DEFS[id],button=document.createElement('button');button.className='reward-card';button.type='button';button.dataset.reward=id;button.setAttribute('role','listitem');const icon=document.createElement('span');icon.className='reward-icon';const glyph=document.createElement('i');glyph.textContent=def.icon;icon.append(glyph);const name=document.createElement('b');name.textContent=def.name;const desc=document.createElement('small');desc.textContent=def.desc;button.append(icon,name,desc);button.addEventListener('click',()=>chooseReward(id),{once:true});UI.rewardCards.append(button);}UI.reward.classList.add('active');UI.rewardCards.querySelector('button')?.focus();}
+  function chooseReward(id){if(!state.rewardOpen||!REWARD_DEFS[id])return;const def=REWARD_DEFS[id];def.apply(state.upgrades);state.claimedRewards.push(id);state.rewardOpen=false;state.paused=false;state.health=clamp(state.health+12,0,state.maxHealth);state.energy=state.maxEnergy;UI.reward.classList.remove('active');clock.getDelta();impactBurst(player.position.clone().setY(.2),0xf1cc78,2.4);reactionLock=0;reaction(`${def.name.toUpperCase()} BOUND`,def.desc,1);toast(`${def.name} will shape the rest of this descent.`);audio.chord();save();setTimeout(()=>{canvas.focus({preventScroll:true});requestControlLock();},100);}
   function spawnRelic(pos,color){
     const group=new THREE.Group(),gem=new THREE.Mesh(new THREE.OctahedronGeometry(.34),new THREE.MeshStandardMaterial({color,emissive:color,emissiveIntensity:1.8,roughness:.12})),ring=new THREE.Mesh(new THREE.TorusGeometry(.55,.055,6,20),new THREE.MeshBasicMaterial({color,transparent:true,opacity:.55}));gem.position.y=.65;ring.position.y=.65;ring.rotation.x=Math.PI/2;group.add(gem,ring);group.position.copy(pos).setY(0);scene.add(group);world.loot.push({group,gem,ring,seed:rand(0,10)});
   }
 
-  function defeatMob(m){m.active=false;m.hp=0;scene.remove(m.group);state.dungeonKills++;spawnRelic(m.group.position,ELEMENTS[m.affinity].color);impactBurst(m.group.position.clone().setY(1),ELEMENTS[m.affinity].color,1.4);audio.reaction();}
+  function defeatMob(m){m.active=false;m.hp=0;scene.remove(m.group);state.dungeonKills++;if(state.upgrades.killHeal)state.health=clamp(state.health+state.upgrades.killHeal,0,state.maxHealth);spawnRelic(m.group.position,ELEMENTS[m.affinity].color);impactBurst(m.group.position.clone().setY(1),ELEMENTS[m.affinity].color,1.4);audio.reaction();checkChamberClear();}
   function damageMobsAt(pos,amount,type,radius=2.2){let hit=false;for(const m of world.mobs)if(m.active&&m.group.position.distanceToSquared(pos)<radius*radius){let mult=m.affinity===type?.55:1;if((m.affinity==='fire'&&type==='water')||(m.affinity==='earth'&&type==='air'))mult=1.65;m.hp-=amount*mult;m.core.scale.setScalar(1+Math.min(.45,amount*.08));if(m.hp<=0)defeatMob(m);hit=true;}return hit;}
 
   function buildShrines(stone,bronze){
@@ -356,37 +405,43 @@
   }
 
   function resize(){if(!renderer)return;camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight,false);}
+  function requestControlLock(){try{const pending=canvas.requestPointerLock?.();pending?.catch?.(()=>{});}catch(e){}}
 
   function bindInput(){
+    canvas.tabIndex=0;
     addEventListener('resize',resize);
-    addEventListener('keydown',e=>{input.keys[e.code]=true;if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();if(/^Digit[1-4]$/.test(e.code)&&!input.freeCam)selectElement(['water','fire','air','earth'][+e.code.slice(-1)-1]);if(e.code==='KeyC'&&!e.repeat&&state.running)toggleFreeCamera();if(e.code==='KeyQ'&&!e.repeat&&!input.freeCam){input.shoulder*=-1;toast(input.shoulder>0?'Casting over right shoulder':'Casting over left shoulder');}if(e.code==='KeyR'&&!e.repeat){input.yaw=0;input.pitch=-.22;input.distance=11;}if(e.code==='Space'&&!e.repeat&&!input.freeCam)input.dashQueued=true;if(e.code==='Escape'&&state.running){if(input.freeCam)toggleFreeCamera();else setPaused(!state.paused);}});
-    addEventListener('keyup',e=>input.keys[e.code]=false);
+    const handleKey=(e,down)=>{if(!e.code)return;input.keys[e.code]=down;if(['KeyW','KeyA','KeyS','KeyD','Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();if(!down)return;if(/^Digit[1-4]$/.test(e.code)&&!input.freeCam)selectElement(['water','fire','air','earth'][+e.code.slice(-1)-1]);if(e.code==='KeyC'&&!e.repeat&&state.running)toggleFreeCamera();if(e.code==='KeyQ'&&!e.repeat&&!input.freeCam){input.shoulder*=-1;toast(input.shoulder>0?'Casting over right shoulder':'Casting over left shoulder');}if(e.code==='KeyR'&&!e.repeat){input.yaw=0;input.pitch=-.22;input.distance=11;}if(e.code==='Space'&&!e.repeat&&!input.freeCam)input.dashQueued=true;if(e.code==='Escape'&&state.running&&!state.rewardOpen){if(input.freeCam)toggleFreeCamera();else setPaused(!state.paused);}};
+    document.addEventListener('keydown',e=>handleKey(e,true),true);document.addEventListener('keyup',e=>handleKey(e,false),true);
+    addEventListener('blur',()=>{for(const key of Object.keys(input.keys))input.keys[key]=false;input.cast=false;input.focus=false;});
     addEventListener('mousemove',e=>{if(document.pointerLockElement===canvas&&!state.paused){input.yaw-=e.movementX*.00225;input.pitch=clamp(input.pitch-e.movementY*.0018,input.freeCam?-1.45:-.72,input.freeCam?1.45:.28);}});
-    canvas.addEventListener('mousedown',e=>{if(!state.running||state.paused)return;if(document.pointerLockElement!==canvas)canvas.requestPointerLock?.();if(input.freeCam)return;if(e.button===0)input.cast=true;if(e.button===2){input.focus=true;input.focusCharge=0;}});
+    canvas.addEventListener('mousedown',e=>{if(!state.running||state.paused)return;canvas.focus({preventScroll:true});if(document.pointerLockElement!==canvas)requestControlLock();if(input.freeCam)return;if(e.button===0)input.cast=true;if(e.button===2){input.focus=true;input.focusCharge=0;}});
     addEventListener('mouseup',e=>{if(e.button===0)input.cast=false;if(e.button===2&&input.focus){releaseFocus();input.focus=false;}});
     canvas.addEventListener('wheel',e=>{if(!state.running)return;e.preventDefault();if(input.freeCam)input.freeSpeed=clamp(input.freeSpeed-e.deltaY*.02,4,34);else input.distance=clamp(input.distance+e.deltaY*.012,5.5,18);},{passive:false});
     canvas.addEventListener('contextmenu',e=>e.preventDefault());
     document.addEventListener('pointerlockchange',()=>{input.pointerLocked=document.pointerLockElement===canvas;if(!input.pointerLocked){input.cast=false;input.focus=false;audio.stopLoop();}});
     // Touch: drag to aim, second side controls remain tappable.
-    let touchId=null,touchLast=null;
-    canvas.addEventListener('pointerdown',e=>{if(e.pointerType==='touch'&&state.running&&!state.paused){touchId=e.pointerId;touchLast={x:e.clientX,y:e.clientY};input.cast=true;canvas.setPointerCapture(e.pointerId);}});
-    canvas.addEventListener('pointermove',e=>{if(e.pointerId===touchId&&touchLast){input.yaw-=(e.clientX-touchLast.x)*.008;input.pitch=clamp(input.pitch-(e.clientY-touchLast.y)*.006,-.68,.18);touchLast={x:e.clientX,y:e.clientY};}});
-    canvas.addEventListener('pointerup',e=>{if(e.pointerId===touchId){touchId=null;touchLast=null;input.cast=false;}});
+    let dragId=null,dragLast=null;
+    canvas.addEventListener('pointerdown',e=>{if(state.running&&!state.paused&&(e.pointerType==='touch'||document.pointerLockElement!==canvas)){dragId=e.pointerId;dragLast={x:e.clientX,y:e.clientY};if(e.pointerType==='touch')input.cast=true;canvas.setPointerCapture?.(e.pointerId);}});
+    canvas.addEventListener('pointermove',e=>{if(e.pointerId===dragId&&dragLast&&document.pointerLockElement!==canvas){const sensitivity=e.pointerType==='touch'?.008:.004;input.yaw-=(e.clientX-dragLast.x)*sensitivity;input.pitch=clamp(input.pitch-(e.clientY-dragLast.y)*sensitivity*.75,-.68,.18);dragLast={x:e.clientX,y:e.clientY};}});
+    const endDrag=e=>{if(e.pointerId===dragId){dragId=null;dragLast=null;if(e.pointerType==='touch')input.cast=false;}};canvas.addEventListener('pointerup',endDrag);canvas.addEventListener('pointercancel',endDrag);
+    $$('#touch-controls [data-key]').forEach(button=>{const key=button.dataset.key;button.addEventListener('pointerdown',e=>{e.preventDefault();input.keys[key]=true;button.setPointerCapture?.(e.pointerId);});const up=e=>{e.preventDefault();input.keys[key]=false;};button.addEventListener('pointerup',up);button.addEventListener('pointercancel',up);button.addEventListener('lostpointercapture',()=>input.keys[key]=false);});
+    $$('#touch-controls [data-action]').forEach(button=>{const action=button.dataset.action;button.addEventListener('pointerdown',e=>{e.preventDefault();if(action==='cast')input.cast=true;if(action==='focus'){input.focus=true;input.focusCharge=0;}if(action==='dash')input.dashQueued=true;button.setPointerCapture?.(e.pointerId);});const up=e=>{e.preventDefault();if(action==='cast')input.cast=false;if(action==='focus'&&input.focus){releaseFocus();input.focus=false;}};button.addEventListener('pointerup',up);button.addEventListener('pointercancel',up);});
     $$('.element').forEach(b=>b.addEventListener('click',()=>selectElement(b.dataset.element)));
     $('#enter').addEventListener('click',startGame);$('#pause-btn').addEventListener('click',()=>setPaused(true));$('#resume').addEventListener('click',()=>setPaused(false));
     UI.cameraButton.addEventListener('click',()=>toggleFreeCamera());
+    UI.controlsButton.addEventListener('click',()=>{const hidden=UI.touchControls.classList.toggle('hidden');UI.controlsButton.classList.toggle('active',!hidden);canvas.focus({preventScroll:true});});
     $('#restart').addEventListener('click',()=>location.reload());$('#again').addEventListener('click',()=>location.reload());
     $('#sound-toggle').addEventListener('click',()=>{state.muted=!state.muted;$('#sound-toggle').textContent=`SOUND: ${state.muted?'OFF':'ON'}`;});
     $('#tutorial-close').addEventListener('click',()=>{UI.tutorial.classList.add('hidden');state.tutorialSeen=true;save();});
   }
 
   function startGame(){
-    audio.init();UI.boot.classList.remove('active');[UI.topbar,UI.quest,UI.elements,UI.vitals,UI.reticle,UI.castReadout,UI.mastery,UI.runstats].forEach(x=>x.classList.remove('hidden'));
-    if(!state.tutorialSeen)UI.tutorial.classList.remove('hidden');state.running=true;state.paused=false;clock.start();activateDungeonWave(0);canvas.requestPointerLock?.();toast('The vault seals behind you. Glasslings stir ahead.');audio.tone(220,.7,'sine',.06);updateHUD();
+    audio.init();canvas.focus({preventScroll:true});UI.boot.classList.remove('active');[UI.topbar,UI.quest,UI.elements,UI.vitals,UI.reticle,UI.castReadout,UI.mastery,UI.runstats].forEach(x=>x.classList.remove('hidden'));if(matchMedia('(pointer:coarse)').matches)UI.touchControls.classList.remove('hidden');
+    if(!state.tutorialSeen)UI.tutorial.classList.remove('hidden');state.running=true;state.paused=false;clock.start();activateDungeonWave(0);requestControlLock();toast(state.legacyRank?`Stormglass rank ${state.legacyRank} strengthens body and focus. Clear the guardians.`:'The vault seals behind you. Glasslings stir ahead.');audio.tone(220,.7,'sine',.06);updateHUD();
   }
 
-  function setPaused(v){if(!state.running||state.ended)return;state.paused=v;input.cast=false;input.focus=false;UI.pause.classList.toggle('active',v);if(!v){clock.getDelta();canvas.requestPointerLock?.();}else document.exitPointerLock?.();}
-  function toggleFreeCamera(){if(!state.running||state.paused)return;input.freeCam=!input.freeCam;input.cast=false;input.focus=false;input.focusCharge=0;audio.stopLoop();if(input.freeCam){input.yaw=camera.rotation.y;input.pitch=camera.rotation.x;toast('Free camera - WASD fly, Q/E rise and fall, wheel changes speed');}else toast('Returning to the binder');document.body.classList.toggle('free-camera',input.freeCam);UI.cameraMode.classList.toggle('active',input.freeCam);UI.cameraButton.textContent=input.freeCam?'BACK':'CAM';UI.reticle.classList.toggle('free',input.freeCam);UI.castName.textContent=input.freeCam?'FREE CAMERA':ELEMENTS[state.selected].name;UI.castHint.textContent=input.freeCam?'WASD MOVE - Q/E VERTICAL - C RETURN':ELEMENTS[state.selected].hint;canvas.requestPointerLock?.();}
+  function setPaused(v){if(!state.running||state.ended||state.rewardOpen)return;state.paused=v;input.cast=false;input.focus=false;UI.pause.classList.toggle('active',v);if(!v){clock.getDelta();requestControlLock();}else document.exitPointerLock?.();}
+  function toggleFreeCamera(){if(!state.running||state.paused)return;input.freeCam=!input.freeCam;input.cast=false;input.focus=false;input.focusCharge=0;audio.stopLoop();if(input.freeCam){input.yaw=camera.rotation.y;input.pitch=camera.rotation.x;toast('Free camera - WASD fly, Q/E rise and fall, wheel changes speed');}else toast('Returning to the binder');document.body.classList.toggle('free-camera',input.freeCam);UI.cameraMode.classList.toggle('active',input.freeCam);UI.cameraButton.textContent=input.freeCam?'BACK':'CAM';UI.reticle.classList.toggle('free',input.freeCam);UI.castName.textContent=input.freeCam?'FREE CAMERA':ELEMENTS[state.selected].name;UI.castHint.textContent=input.freeCam?'WASD MOVE - Q/E VERTICAL - C RETURN':ELEMENTS[state.selected].hint;requestControlLock();}
   function selectElement(name){if(!ELEMENTS[name])return;state.selected=name;$$('.element').forEach(b=>b.classList.toggle('active',b.dataset.element===name));UI.castName.textContent=ELEMENTS[name].name;UI.castHint.textContent=ELEMENTS[name].hint;UI.reticle.style.color=`#${ELEMENTS[name].color.toString(16).padStart(6,'0')}`;player?.userData.crystal?.material.color.setHex(ELEMENTS[name].color);player?.userData.crystal?.material.emissive.setHex(ELEMENTS[name].color);audio.tick(name);}
 
   function aimPoint(){
@@ -402,7 +457,7 @@
   function handPos(out=new THREE.Vector3()){return out.copy(player.position).add(new THREE.Vector3(.75,2.8,0).applyAxisAngle(new THREE.Vector3(0,1,0),player.rotation.y));}
 
   function castElement(dt){
-    if(state.energy<1)return;const target=aimPoint().clone(),origin=handPos(),dir=target.clone().sub(origin).normalize(),boost=(1+input.focusCharge*.65)*(state.masteryDone[state.selected]?1.24:1);
+    if(state.energy<1)return;const target=aimPoint().clone(),origin=handPos(),dir=target.clone().sub(origin).normalize(),boost=(1+input.focusCharge*.65)*(state.masteryDone[state.selected]?1.24:1)*state.upgrades.damage*state.upgrades[state.selected];
     state.energy=Math.max(0,state.energy-dt*(state.selected==='earth'?9:6));state.casts+=dt;UI.reticle.classList.add('casting');
     if(state.selected==='water'){
       for(let i=0;i<Math.ceil(38*dt);i++){const v=dir.clone().multiplyScalar(rand(10,14)*boost);v.add(new THREE.Vector3(rand(-.8,.8),rand(-.3,1),rand(-.8,.8)));world.water.spawn(origin,v,rand(2.3,4.2));}
@@ -424,26 +479,26 @@
   }
 
   function releaseFocus(){
-    if(input.focusCharge<.12||state.energy<8)return;const charge=input.focusCharge,target=aimPoint().clone(),origin=handPos(),dir=target.clone().sub(origin).normalize();state.energy=Math.max(0,state.energy-10*charge);
+    if(input.focusCharge<.12||state.energy<8)return;const charge=input.focusCharge,target=aimPoint().clone(),origin=handPos(),dir=target.clone().sub(origin).normalize();state.energy=Math.max(0,state.energy-10*charge*state.upgrades.burstCost);
     if(state.selected==='water'){for(let i=0;i<28*charge;i++)world.water.spawn(origin.clone().add(new THREE.Vector3(rand(-.3,.3),rand(-.3,.3),rand(-.3,.3))),dir.clone().multiplyScalar(rand(16,23)).add(new THREE.Vector3(rand(-1,1),rand(0,2),rand(-1,1))),rand(2,3.5));}
     if(state.selected==='fire'){for(let i=0;i<30*charge;i++)world.fire.spawn(origin,dir.clone().multiplyScalar(rand(17,25)).add(new THREE.Vector3(rand(-2,2),rand(-1,2),rand(-2,2))),rand(.8,1.5));}
-    if(state.selected==='air'){applyAirForce(origin,target,charge*2.8);for(let i=0;i<45*charge;i++)world.air.spawn(origin.clone().addScaledVector(dir,rand(0,4)),dir.clone().multiplyScalar(rand(20,31)),rand(.5,1.2));}
-    if(state.selected==='earth'){for(let i=0;i<5+8*charge;i++){const v=dir.clone().multiplyScalar(rand(15,23));v.add(new THREE.Vector3(rand(-2,2),rand(2,6),rand(-2,2)));earthField.spawn(origin,v,3,rand(1,1.8));}}
+    if(state.selected==='air'){applyAirForce(origin,target,charge*2.8*state.upgrades.damage*state.upgrades.air);for(let i=0;i<45*charge;i++)world.air.spawn(origin.clone().addScaledVector(dir,rand(0,4)),dir.clone().multiplyScalar(rand(20,31)),rand(.5,1.2));}
+    if(state.selected==='earth'){for(let i=0;i<5+8*charge;i++){const v=dir.clone().multiplyScalar(rand(15,23));v.add(new THREE.Vector3(rand(-2,2),rand(2,6),rand(-2,2)));earthField.spawn(origin,v,3,rand(1,1.8)*state.upgrades.damage*state.upgrades.earth);}}
     impactBurst(origin,ELEMENTS[state.selected].color,.5+charge);audio.burst(state.selected,charge);camera.userData.shake=.3*charge;
   }
 
   function updatePlayer(dt){
     const forward=new THREE.Vector3(-Math.sin(input.yaw),0,-Math.cos(input.yaw)),right=new THREE.Vector3(-forward.z,0,forward.x),move=new THREE.Vector3();
     if(input.keys.KeyW||input.keys.ArrowUp)move.add(forward);if(input.keys.KeyS||input.keys.ArrowDown)move.sub(forward);if(input.keys.KeyD||input.keys.ArrowRight)move.add(right);if(input.keys.KeyA||input.keys.ArrowLeft)move.sub(right);
-    if(move.lengthSq())move.normalize();const speed=input.keys.ShiftLeft?9.2:6.4;const desired=move.multiplyScalar(speed);state.moveVelocity.lerp(desired,1-Math.exp(-dt*(move.lengthSq()?13:9)));
-    state.dashCd=Math.max(0,state.dashCd-dt);if(input.dashQueued){input.dashQueued=false;const dashCost=state.masteryDone.air?6:12;if(state.dashCd<=0&&state.energy>=dashCost){const dash=state.moveVelocity.lengthSq()>.1?state.moveVelocity.clone().normalize():forward;player.position.addScaledVector(dash,4.1);state.energy-=dashCost;state.dashCd=state.masteryDone.air?.38:.65;impactBurst(player.position,0xb8fff0,1.25);for(let i=0;i<26;i++)world.air.spawn(player.position.clone().add(new THREE.Vector3(rand(-.8,.8),rand(.2,2),rand(-.8,.8))),dash.clone().multiplyScalar(rand(-9,-3)).add(new THREE.Vector3(rand(-2,2),rand(0,3),rand(-2,2))),rand(.35,.8));audio.burst('air',.6);}}
+    if(move.lengthSq())move.normalize();const speed=(input.keys.ShiftLeft?9.2:6.4)*state.upgrades.move;const desired=move.multiplyScalar(speed);state.moveVelocity.lerp(desired,1-Math.exp(-dt*(move.lengthSq()?13:9)));
+    state.dashCd=Math.max(0,state.dashCd-dt);if(input.dashQueued){input.dashQueued=false;const dashCost=(state.masteryDone.air?6:12)*state.upgrades.dashCost;if(state.dashCd<=0&&state.energy>=dashCost){const dash=state.moveVelocity.lengthSq()>.1?state.moveVelocity.clone().normalize():forward;player.position.addScaledVector(dash,4.1);state.energy-=dashCost;state.dashCd=state.masteryDone.air?.38:.65;impactBurst(player.position,0xb8fff0,1.25);for(let i=0;i<26;i++)world.air.spawn(player.position.clone().add(new THREE.Vector3(rand(-.8,.8),rand(.2,2),rand(-.8,.8))),dash.clone().multiplyScalar(rand(-9,-3)).add(new THREE.Vector3(rand(-2,2),rand(0,3),rand(-2,2))),rand(.35,.8));audio.burst('air',.6);}}
     player.position.addScaledVector(state.moveVelocity,dt);
     if(state.moveVelocity.lengthSq()>.15){if(!input.cast&&!input.focus)player.rotation.y=lerpAngle(player.rotation.y,Math.atan2(state.moveVelocity.x,state.moveVelocity.z),dt*11);player.userData.walk=(player.userData.walk||0)+dt*(8+state.moveVelocity.length());player.position.y=Math.abs(Math.sin(player.userData.walk))*.055;}else player.position.y=lerp(player.position.y,0,dt*10);
     if(input.cast||input.focus){const a=aimPoint();player.rotation.y=lerpAngle(player.rotation.y,Math.atan2(a.x-player.position.x,a.z-player.position.z),dt*12);}
     player.position.x=clamp(player.position.x,ARENA.minX+2,ARENA.maxX-2);player.position.z=clamp(player.position.z,state.gateOpen>.8?ARENA.minZ+4:ARENA.gateZ+3,ARENA.maxZ-3);
-    if(input.focus){input.focusCharge=clamp(input.focusCharge+dt*.75,0,1);state.energy=Math.max(0,state.energy-dt*2.5);}else input.focusCharge=Math.max(0,input.focusCharge-dt*3);
+    if(input.focus){input.focusCharge=clamp(input.focusCharge+dt*.75*state.upgrades.focus,0,1);state.energy=Math.max(0,state.energy-dt*2.5);}else input.focusCharge=Math.max(0,input.focusCharge-dt*3);
     if(input.cast)castElement(dt);else{UI.reticle.classList.remove('casting');audio.stopLoop();}
-    if(!input.cast&&!input.focus)state.energy=clamp(state.energy+dt*10,0,state.maxEnergy);
+    if(!input.cast&&!input.focus)state.energy=clamp(state.energy+dt*10*state.upgrades.regen,0,state.maxEnergy);
     player.userData.staff.rotation.z=lerp(player.userData.staff.rotation.z,input.cast?-.72:-.18,dt*9);
     player.userData.crystal.rotation.y+=dt*2.5;player.userData.crystal.scale.setScalar(1+Math.sin(state.time*5)*.08+input.focusCharge*.45);
   }
@@ -465,15 +520,15 @@
       p.v.y-=9.5*d;p.v.x+=Math.sin(p.seed+p.age*3)*.3*d;p.p.addScaledVector(p.v,d);
       if(p.p.y<.12){if(p.v.y<-6&&Math.random()<.07)impactBurst(p.p,0x55d9ff,.35);p.p.y=.12;p.v.y=Math.abs(p.v.y)*.22;p.v.x*=.94;p.v.z*=.94;p.life-=d*.5;}
       if(p.p.distanceToSquared(wheelPos)<18){state.wheel=clamp(state.wheel+d*(1.1+Math.min(3,p.v.length()*.15)),0,100);p.v.z-=2*d;}
-      if(state.keeperAwake&&p.p.distanceToSquared(keeper.position.clone().add(new THREE.Vector3(0,3,0)))<8){state.keeperWet=clamp(state.keeperWet+d*2.4,0,5);damageKeeper(d*.38,'water');}
-      damageMobsAt(p.p,d*.9,'water',1.8);if(p.p.distanceToSquared(furnacePos)<14&&state.heat>8){spawnSteam(p.p,p.v);p.life=0;reaction('FLASH STEAM','Water becomes pressure',.18);}
+      if(state.keeperAwake&&p.p.distanceToSquared(keeper.position.clone().add(new THREE.Vector3(0,3,0)))<8){state.keeperWet=clamp(state.keeperWet+d*2.4,0,5);damageKeeper(d*.38*state.upgrades.damage*state.upgrades.water,'water');}
+      damageMobsAt(p.p,d*.9*state.upgrades.damage*state.upgrades.water,'water',1.8);if(p.p.distanceToSquared(furnacePos)<14&&state.heat>8){spawnSteam(p.p,p.v);p.life=0;reaction('FLASH STEAM','Water becomes pressure',.18);}
       return true;
     });
     world.fire.update(dt,(p,d)=>{
       p.v.multiplyScalar(Math.pow(.78,d));p.v.y+=3.8*d;p.v.x+=Math.sin(p.seed+p.age*9)*2*d;p.p.addScaledVector(p.v,d);
       if(Math.random()<d*2)world.smoke.spawn(p.p,p.v.clone().multiplyScalar(.12).add(new THREE.Vector3(0,.7,0)),rand(1.5,3));
-      if(p.p.distanceToSquared(furnacePos)<18){state.heat=clamp(state.heat+d*2.2,0,100);p.life+=d*.5;}
-      damageMobsAt(p.p,d*2.2,'fire',2);if(state.keeperAwake&&p.p.distanceToSquared(keeper.position.clone().add(new THREE.Vector3(0,3,0)))<10){if(state.keeperWet>.25){spawnSteam(p.p,p.v);state.keeperWet=Math.max(0,state.keeperWet-d*4);damageKeeper(d*6.2,'thermal');reaction('THERMAL SHOCK','Heat fractures soaked ceramic',.22);}else{state.keeperHeat=clamp(state.keeperHeat+d*2,0,5);damageKeeper(d*.7,'fire');}}
+      if(p.p.distanceToSquared(furnacePos)<18){state.heat=clamp(state.heat+d*2.2*state.upgrades.fire,0,100);p.life+=d*.5;}
+      damageMobsAt(p.p,d*2.2*state.upgrades.damage*state.upgrades.fire,'fire',2);if(state.keeperAwake&&p.p.distanceToSquared(keeper.position.clone().add(new THREE.Vector3(0,3,0)))<10){if(state.keeperWet>.25){spawnSteam(p.p,p.v);state.keeperWet=Math.max(0,state.keeperWet-d*4);damageKeeper(d*6.2*state.upgrades.damage*state.upgrades.fire,'thermal');reaction('THERMAL SHOCK','Heat fractures soaked ceramic',.22);}else{state.keeperHeat=clamp(state.keeperHeat+d*2*state.upgrades.fire,0,5);damageKeeper(d*.7*state.upgrades.damage*state.upgrades.fire,'fire');}}
       return p.p.y<14;
     });
     world.smoke.update(dt,(p,d)=>{p.v.y+=.38*d;p.v.x+=Math.sin(p.seed+p.age)*.18*d;p.v.multiplyScalar(Math.pow(.82,d));p.p.addScaledVector(p.v,d);return p.p.y<18;});
@@ -490,23 +545,24 @@
       if(s.def.key==='earth'){const r2=16;for(const p of earthField.items)if(p.alive&&p.p.distanceToSquared(s.def.pos)<r2)count++;}
       else count=world[s.def.key].countNear(s.def.pos,4);
       if(count>0)state.masteries[s.def.key]=clamp(state.masteries[s.def.key]+dt*(2+Math.min(18,count)*1.15),0,100);
-      if(state.masteries[s.def.key]>=100){s.done=true;state.masteryDone[s.def.key]=true;state.maxEnergy+=8;state.energy=state.maxEnergy;state.health=clamp(state.health+22,0,100);s.crystalMat.opacity=1;impactBurst(s.def.pos.clone().add(new THREE.Vector3(0,1,0)),s.def.color,2.3);reaction(`${s.def.name.toUpperCase()} BOUND`,s.def.gift,1);toast(`${s.def.name}: ${s.def.gift}`);audio.chord();}
+      if(state.masteries[s.def.key]>=100){s.done=true;state.masteryDone[s.def.key]=true;state.maxEnergy+=8;state.energy=state.maxEnergy;state.health=clamp(state.health+22,0,state.maxHealth);s.crystalMat.opacity=1;impactBurst(s.def.pos.clone().add(new THREE.Vector3(0,1,0)),s.def.color,2.3);reaction(`${s.def.name.toUpperCase()} BOUND`,s.def.gift,1);toast(`${s.def.name}: ${s.def.gift}`);audio.chord();}
     });
-    if(state.masteryDone.water&&state.health<100)state.health=clamp(state.health+dt*.7,0,100);
+    if(state.masteryDone.water&&state.health<state.maxHealth)state.health=clamp(state.health+dt*.7,0,state.maxHealth);
   }
   function spawnSteam(pos,vel){for(let i=0;i<3;i++)world.steam.spawn(pos,new THREE.Vector3(vel.x*.8+rand(-.8,.8),vel.y*.45+rand(.5,1.5),vel.z*.8+rand(-.8,.8)),rand(PRESSURE_FLOW.lifeMin,PRESSURE_FLOW.lifeMax));}
 
+  function updateLevelHazards(dt){for(const h of world.hazards){const enabled=h.stage===state.dungeonWave&&!state.chamberCleared[h.stage]&&!state.rewardOpen;h.group.visible=enabled;if(!enabled)continue;const cycle=Math.floor((state.time+h.offset)/h.period),phase=((state.time+h.offset)%h.period)/h.period,charge=clamp(phase/.7,0,1),active=phase>=.7&&phase<.86;h.disk.material.opacity=active?.62:.035+charge*charge*.34;h.ring.material.opacity=active?.82:.12+charge*.3;h.disk.scale.setScalar(.82+charge*.18+(active?Math.sin(phase*80)*.04:0));h.ring.scale.setScalar(.86+charge*.18);h.ring.rotation.z+=dt*(h.type==='gust'?2.4:.65);if(active&&h.lastHit!==cycle&&dist2(player.position,h.group.position)<h.r){h.lastHit=cycle;const dir=tempV.copy(player.position).sub(h.group.position).setY(0);if(dir.lengthSq()<.01)dir.set(1,0,0);dir.normalize();if(h.type!=='vent')player.position.addScaledVector(dir,h.type==='gust'?4.5:2.8);if(h.type==='gust')state.energy=Math.max(0,state.energy-15);hurtPlayer(h.type==='vent'?14:h.type==='gust'?8:10);impactBurst(h.group.position.clone().setY(.15),h.color,1.7);camera.userData.shake=.28;}}}
   function updateDungeon(dt){
     for(const m of world.mobs){if(!m.active)continue;m.core.scale.lerp(new THREE.Vector3(1,1,1),dt*8);m.core.rotation.y+=dt*2.4;m.ring.rotation.z+=dt*(m.stage%2?1.3:-1.3);m.light.intensity=.38+Math.sin(state.time*5+m.seed)*.13;m.shards.forEach((s,i)=>{const a=state.time*(.65+m.stage*.12)+i*Math.PI*2/m.shards.length;s.position.x=Math.cos(a)*1.55;s.position.z=Math.sin(a)*1.55;s.position.y=1.45+Math.sin(state.time*1.7+i)*.4;s.rotation.x+=dt*(.8+i*.07);s.rotation.y-=dt*(1+i*.05);});m.group.position.y=Math.sin(state.time*2.4+m.seed)*.18;const d=dist2(m.group.position,player.position);if(!input.freeCam&&d<24){if(d>2.2){const dir=tempV.copy(player.position).sub(m.group.position).setY(0).normalize();m.group.position.addScaledVector(dir,dt*(1.25+m.stage*.2));m.group.rotation.y=Math.atan2(dir.x,dir.z);}else{m.attack-=dt;if(m.attack<=0){hurtPlayer(6+m.stage*2);m.attack=1.15;camera.userData.shake=.18;}}}}
-    for(let i=world.loot.length-1;i>=0;i--){const l=world.loot[i];l.gem.rotation.y+=dt*2.8;l.ring.rotation.z+=dt;l.group.position.y=Math.sin(state.time*3+l.seed)*.16;if(dist2(l.group.position,player.position)<2.2){scene.remove(l.group);world.loot.splice(i,1);state.relics++;state.health=clamp(state.health+18,0,100);state.energy=state.maxEnergy;toast('Stormglass relic claimed — body and focus restored.');audio.chord();}}
+    for(let i=world.loot.length-1;i>=0;i--){const l=world.loot[i];l.gem.rotation.y+=dt*2.8;l.ring.rotation.z+=dt;l.group.position.y=Math.sin(state.time*3+l.seed)*.16;if(dist2(l.group.position,player.position)<2.2){scene.remove(l.group);world.loot.splice(i,1);state.relics++;state.health=clamp(state.health+state.upgrades.relicHeal,0,state.maxHealth);state.energy=state.maxEnergy;toast('Stormglass relic claimed — body and focus restored.');audio.chord();}}
   }
   function updateMachines(dt){
     const wheelTarget=state.wheel>0?.65+state.wheel*.02:0;wheel.rotation.z-=dt*wheelTarget;
     state.heat=Math.max(0,state.heat-dt*(state.heat>=100?.05:.35));furnaceLight.intensity=lerp(furnaceLight.intensity,state.heat/100*5,dt*5);furnace.userData.mouth.material.emissiveIntensity=.4+state.heat/22;
     const pulse=.7+Math.sin(state.time*5)*.25;gateGlow.intensity=state.pressure/100*3*pulse;world.bowl.material.emissiveIntensity=.2+state.pressure/18;
-    if(state.wheel>=100&&state.objective<1){state.objective=1;state.checkpoint.set(-20,0,-2);activateDungeonWave(1);toast('The wheel turns. The Cinder Gallery opens.');reaction('CURRENT RESTORED','A deeper chamber answers',1);audio.chord();save();}
-    if(state.heat>=99.5&&state.objective<2){state.objective=2;state.checkpoint.set(20,0,-2);activateDungeonWave(2);toast('Use AIR to drive pale steam into the cyan bowl beneath the north gate.');reaction('FURNACE KINDLED','The Pressure Crypt stirs below',1);audio.chord();save();}
-    if(state.pressure>=99.5&&state.gateOpen<.01){state.objective=3;toast('Pressure finds the lock. Something wakes beyond.');reaction('PRESSURE RELEASE','The north seal is opening',1);audio.chord();save();}
+    if(state.chamberCleared[0]&&state.wheel>=100&&state.objective<1){state.objective=1;state.checkpoint.set(-20,0,-2);activateDungeonWave(1);toast('The wheel turns. The Cinder Gallery opens.');reaction('CURRENT RESTORED','A deeper chamber answers',1);audio.chord();save();}
+    if(state.chamberCleared[1]&&state.heat>=99.5&&state.objective<2){state.objective=2;state.checkpoint.set(20,0,-2);activateDungeonWave(2);toast('Use AIR to drive pale steam into the cyan bowl beneath the north gate.');reaction('FURNACE KINDLED','The Pressure Crypt stirs below',1);audio.chord();save();}
+    if(state.chamberCleared[2]&&state.pressure>=99.5&&state.gateOpen<.01){state.objective=3;toast('Pressure finds the lock. Something wakes beyond.');reaction('PRESSURE RELEASE','The north seal is opening',1);audio.chord();save();}
     if(state.objective>=3&&state.gateOpen<1){state.gateOpen=clamp(state.gateOpen+dt*.21,0,1);gate.position.y=easeInOut(state.gateOpen)*12;if(state.gateOpen>.58&&!state.keeperAwake)wakeKeeper();}
   }
   function easeInOut(t){return t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;}
@@ -534,26 +590,26 @@
     let mult=state.masteryDone.fire&&(type==='fire'||type==='thermal')?1.3:1;if(type==='earth'&&state.keeperWet>.3){mult*=2.2;state.keeperMud=2.6;reaction('HEAVY MUD','Wet ceramic yields to stone',.35);}if(type==='earth'&&state.keeperHeat>.35){mult*=1.8;reaction('CLAY BREAK','Heat and impact split the shell',.35);}if(type==='air'&&state.keeperHeat>.4){mult*=2.1;reaction('FIRESTORM','Air drives flame through every crack',.35);}
     state.keeperHealth=clamp(state.keeperHealth-amount*mult,0,100);if(amount*mult>2){camera.userData.shake=Math.min(.5,(camera.userData.shake||0)+.08);impactBurst(keeper.position.clone().add(new THREE.Vector3(rand(-1,1),rand(1.5,5.5),rand(-1,1))),ELEMENTS[type==='thermal'?'fire':type]?.color||0xffffff,clamp(amount*.08,.45,1.4));}if(state.keeperHealth<=0)finishGame();
   }
-  function hurtPlayer(amount){if(state.ended)return;amount*=state.masteryDone.earth?.72:1;state.health=clamp(state.health-amount,0,100);UI.damage.classList.add('hit');setTimeout(()=>UI.damage.classList.remove('hit'),100);audio.hurt();if(state.health<=0){state.health=100;state.energy=state.maxEnergy;player.position.copy(state.checkpoint);world.enemies.forEach(e=>scene.remove(e.mesh));world.enemies.length=0;toast('The vault gathers you back at the last chamber seal.');}}
+  function hurtPlayer(amount){if(state.ended)return;amount*=(state.masteryDone.earth?.72:1)*state.upgrades.defense;state.health=clamp(state.health-amount,0,state.maxHealth);UI.damage.classList.add('hit');setTimeout(()=>UI.damage.classList.remove('hit'),100);audio.hurt();if(state.health<=0){state.health=state.maxHealth;state.energy=state.maxEnergy;player.position.copy(state.checkpoint);world.enemies.forEach(e=>scene.remove(e.mesh));world.enemies.length=0;toast('The vault gathers you back at the last chamber seal.');}}
 
   let reactionLock=0;
   function reaction(title,sub,minGap=.5){if(reactionLock>0)return;reactionLock=minGap;state.combos++;UI.combo.querySelector('strong').textContent=title;UI.combo.querySelector('span').textContent=sub.toUpperCase();UI.combo.classList.remove('combo-show');void UI.combo.offsetWidth;UI.combo.classList.add('combo-show');audio.reaction();}
   function toast(text){UI.toast.textContent=text;UI.toast.classList.remove('show');void UI.toast.offsetWidth;UI.toast.classList.add('show');}
 
-  function finishGame(){state.ended=true;state.running=false;document.exitPointerLock?.();world.enemies.forEach(e=>scene.remove(e.mesh));world.enemies.length=0;setTimeout(()=>{UI.ending.classList.add('active');$('#end-time').textContent=formatTime(state.time);$('#end-combos').textContent=state.combos;$('#end-relics').textContent=state.relics;},1100);try{const old=JSON.parse(localStorage.getItem(SAVE_KEY)||'{}');localStorage.setItem(SAVE_KEY,JSON.stringify({completed:true,best:old.best?Math.min(old.best,state.time):state.time,tutorialSeen:true}));}catch(e){}audio.win();}
+  function finishGame(){state.ended=true;state.running=false;document.exitPointerLock?.();world.enemies.forEach(e=>scene.remove(e.mesh));world.enemies.length=0;const earned=20+Math.floor(state.dungeonKills/2)+state.relics*2+state.claimedRewards.length*4;state.legacyEarned=earned;setTimeout(()=>{UI.ending.classList.add('active');$('#end-time').textContent=formatTime(state.time);$('#end-combos').textContent=state.combos;$('#end-relics').textContent=state.relics;$('#end-legacy').textContent=`+${earned}`;},1100);try{const old=JSON.parse(localStorage.getItem(SAVE_KEY)||'{}'),legacy=JSON.parse(localStorage.getItem(LEGACY_KEY)||'{}');localStorage.setItem(SAVE_KEY,JSON.stringify({completed:true,best:old.best?Math.min(old.best,state.time):state.time,tutorialSeen:true}));localStorage.setItem(LEGACY_KEY,JSON.stringify({total:(legacy.total||0)+earned,runs:(legacy.runs||0)+1,wins:(legacy.wins||0)+1,bestTime:legacy.bestTime?Math.min(legacy.bestTime,state.time):state.time}));}catch(e){}audio.win();}
   function formatTime(s){const m=Math.floor(s/60),ss=Math.floor(s%60);return `${String(m).padStart(2,'0')}:${String(ss).padStart(2,'0')}`;}
-  function save(){try{localStorage.setItem(SAVE_KEY,JSON.stringify({completed:false,tutorialSeen:state.tutorialSeen,wheel:state.wheel,heat:state.heat,pressure:state.pressure}));}catch(e){}}
-  function load(){try{const s=JSON.parse(localStorage.getItem(SAVE_KEY)||'{}');state.tutorialSeen=!!s.tutorialSeen;}catch(e){}}
+  function save(){try{const prior=JSON.parse(localStorage.getItem(SAVE_KEY)||'{}');localStorage.setItem(SAVE_KEY,JSON.stringify({...prior,completed:false,tutorialSeen:state.tutorialSeen,wheel:state.wheel,heat:state.heat,pressure:state.pressure}));}catch(e){}}
+  function load(){try{const s=JSON.parse(localStorage.getItem(SAVE_KEY)||'{}'),legacy=JSON.parse(localStorage.getItem(LEGACY_KEY)||'{}');state.tutorialSeen=!!s.tutorialSeen;state.legacyTotal=legacy.total||0;state.legacyRank=Math.min(5,Math.floor(state.legacyTotal/25));state.maxEnergy+=state.legacyRank*4;state.maxHealth+=state.legacyRank*4;state.energy=state.maxEnergy;state.health=state.maxHealth;UI.legacyNote.textContent=state.legacyTotal?`· ${state.legacyTotal} Stormglass · Rank ${state.legacyRank}`:'';}catch(e){}}
 
   function updateHUD(){
     const vals=[state.wheel,state.heat,state.pressure,100-state.keeperHealth],ids=['water','fire','steam','keeper'];ids.forEach((id,i)=>{$(`#${id}-progress`).style.width=`${vals[i]}%`;const out=$(`#${id}-value`);out.textContent=id==='keeper'&&!state.keeperAwake?'LOCKED':`${Math.round(vals[i])}%`;const row=$(`.quest-row[data-quest=${id}]`);row.classList.toggle('active',i===state.objective);row.classList.toggle('done',vals[i]>=99.5);});
-    const objectives=['Wake the water wheel','Kindle the eastern furnace','Guide pale steam into the cyan pressure bowl','Break the Keeper with compound reactions'];UI.objective.textContent=objectives[Math.min(3,state.objective)];
-    UI.health.style.width=`${state.health}%`;UI.healthValue.textContent=Math.ceil(state.health);UI.focus.style.width=`${state.energy/state.maxEnergy*100}%`;UI.focusValue.textContent=Math.ceil(state.energy);reactionLock=Math.max(0,reactionLock-.05);
-    UI.kills.textContent=state.dungeonKills;UI.relics.textContent=state.relics;UI.depth.textContent=['I','II','III','IV'][Math.min(3,state.objective)];
+    const objectives=['Wake the water wheel','Kindle the eastern furnace','Guide pale steam into the cyan pressure bowl','Break the Keeper with compound reactions'],remaining=guardiansRemaining(state.dungeonWave);UI.objective.textContent=state.dungeonWave<3&&remaining>0?`${CHAMBER_NAMES[state.dungeonWave]} — ${remaining} guardian${remaining===1?'':'s'} remain`:objectives[Math.min(3,state.objective)];
+    UI.health.style.width=`${state.health/state.maxHealth*100}%`;UI.healthValue.textContent=`${Math.ceil(state.health)}/${state.maxHealth}`;UI.focus.style.width=`${state.energy/state.maxEnergy*100}%`;UI.focusValue.textContent=Math.ceil(state.energy);reactionLock=Math.max(0,reactionLock-.05);
+    UI.kills.textContent=state.dungeonKills;UI.relics.textContent=state.relics;UI.depth.textContent=['I','II','III','IV'][Math.min(3,state.objective)];UI.level.textContent=state.level;
     SHRINE_DEFS.forEach(def=>{const row=$(`[data-mastery=${def.key}]`),value=state.masteries[def.key];row.querySelector('i').style.width=`${value}%`;row.querySelector('output').textContent=`${Math.round(value)}%`;row.classList.toggle('done',state.masteryDone[def.key]);});
   }
 
-  function simulate(dt){state.time+=dt;if(input.freeCam)updateFreeCamera(dt);else updatePlayer(dt);updateParticles(dt);updateShrines(dt);updateDungeon(dt);updateMachines(dt);updateKeeper(dt);if(!input.freeCam)updateCamera(dt);updateVfx(dt);if(state.time-state.lastSave>12){state.lastSave=state.time;save();}}
+  function simulate(dt){state.time+=dt;if(input.freeCam)updateFreeCamera(dt);else updatePlayer(dt);updateParticles(dt);updateShrines(dt);updateLevelHazards(dt);updateDungeon(dt);updateMachines(dt);updateKeeper(dt);if(!input.freeCam)updateCamera(dt);updateVfx(dt);if(state.time-state.lastSave>12){state.lastSave=state.time;save();}}
   let accumulator=0,last=performance.now();
   function frame(now){requestAnimationFrame(frame);if(!renderer)return;const raw=Math.min(.05,(now-last)/1000);last=now;if(state.running&&!state.paused&&!state.ended){accumulator+=raw;while(accumulator>=1/60){simulate(1/60);accumulator-=1/60;}updateHUD();}else if(player&&!input.freeCam)updateCamera(raw);renderer.render(scene,camera);}
 
@@ -572,6 +628,6 @@
     const timer=setInterval(()=>{if(i<stages.length){UI.loadLabel.textContent=stages[i][0];UI.loadFill.style.width=`${stages[i][1]}%`;i++;}else{clearInterval(timer);if(initScene()){UI.loadFill.style.width='100%';UI.loadLabel.textContent='The courtyard is listening';UI.enter.disabled=false;requestAnimationFrame(frame);}}},120);
   }
 
-  window.__stormglass3d={state,world,input,get renderer(){return renderer;},get scene(){return scene;},get player(){return player;},setElement:selectElement,toggleFreeCamera,damageKeeper,impactBurst,version:'3d-alpha-2'};
+  window.__stormglass3d={state,world,input,get renderer(){return renderer;},get scene(){return scene;},get player(){return player;},setElement:selectElement,toggleFreeCamera,damageKeeper,impactBurst,version:'3d-alpha-3'};
   boot();
 })();

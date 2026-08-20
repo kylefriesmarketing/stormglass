@@ -8,7 +8,7 @@ const css = read('stormglass-3d.css');
 const game = read('stormglass-3d.js');
 const worker = read('dist/server/index.js');
 
-for (const id of ['world', 'enter', 'quest', 'mastery', 'runstats', 'elements', 'vitals', 'pause', 'ending']) {
+for (const id of ['world', 'enter', 'quest', 'mastery', 'runstats', 'elements', 'vitals', 'pause', 'ending', 'reward', 'reward-cards', 'touch-controls', 'controls-btn', 'level-count', 'legacy-note']) {
   assert.match(html, new RegExp(`id="${id}"`), `3D shell must include #${id}`);
 }
 for (const asset of ['stormglass-3d.css', 'lib/three.min.js', 'stormglass-3d.js', 'assets/vault-stone.jpg', 'assets/vault-floor.jpg', 'assets/elemental-mural.jpg']) {
@@ -65,13 +65,37 @@ assert.match(game, /new THREE\.InstancedMesh/, 'earth debris should use GPU inst
 for (const dungeonSystem of ['buildDungeon', 'spawnGlassling', 'activateDungeonWave', 'updateDungeon', 'spawnRelic', 'damageMobsAt']) {
   assert.match(game, new RegExp(`function ${dungeonSystem}`), `dungeon crawler must implement ${dungeonSystem}`);
 }
+const glasslingContract = game.match(/world\.mobs\.push\(\{([^}]+)\}\);/);
+assert.ok(glasslingContract, 'glassling creation must register a complete runtime object');
+for (const property of ['group', 'core', 'ring', 'shards', 'light', 'stage', 'affinity', 'hp', 'active']) {
+  assert.match(glasslingContract[1], new RegExp(`\\b${property}\\b`), `glassling runtime object must include ${property}`);
+}
+assert.match(game, /m\.light\.intensity=/, 'dungeon update expects the registered glassling light');
+assert.match(game, /m\.shards\.forEach/, 'dungeon update expects the registered glassling shards');
+assert.match(game, /function buildLevelHazards/, 'each chamber must build physical encounter hazards');
+assert.match(game, /function updateLevelHazards/, 'chamber hazards must update during play');
+assert.match(game, /function offerReward/, 'cleared chambers must offer selectable bindings');
+assert.match(game, /function chooseReward/, 'reward choices must apply to the current run');
+assert.match(game, /state\.chamberCleared\[0\]&&state\.wheel>=100/, 'the water guardian gate must block progression');
+assert.match(game, /state\.chamberCleared\[1\]&&state\.heat>=99\.5/, 'the furnace guardian gate must block progression');
+assert.match(game, /state\.chamberCleared\[2\]&&state\.pressure>=99\.5/, 'the pressure guardian gate must block progression');
+assert.match(game, /state\.running&&!state\.rewardOpen/, 'Escape must not bypass a binding choice');
+assert.match(game, /const LEGACY_KEY='stormglass-legacy'/, 'persistent Stormglass progression must have a stable save key');
+assert.match(game, /localStorage\.setItem\(LEGACY_KEY/, 'victory must persist earned Stormglass');
+assert.match(game, /state\.maxHealth\+=state\.legacyRank\*4/, 'legacy rank must grant a persistent body bonus');
+assert.match(game, /function requestControlLock/, 'pointer-lock failure must be handled without breaking input');
+assert.match(game, /document\.addEventListener\('keydown',e=>handleKey\(e,true\),true\)/, 'movement keys must be captured at document level');
+assert.match(game, /canvas\.addEventListener\('pointermove'/, 'drag aiming must work when pointer lock is unavailable');
+assert.match(html, /data-key="KeyW"/, 'on-screen movement controls must be available');
+assert.match(html, /data-action="cast"/, 'on-screen casting controls must be available');
+assert.match(game, /version:'3d-alpha-3'/, 'runtime version must identify the repaired controls build');
 assert.match(html, /THE SUNKEN VAULT/, '3D game must present the dungeon-crawler setting');
 assert.match(html, /GLASSLINGS/, 'HUD must show enemy defeats');
 assert.match(html, /RELICS/, 'HUD must show collected dungeon loot');
 assert.equal((game.match(/spawnGlassling\(/g)||[]).length >= 2, true, 'dungeon must populate elemental enemies');
 assert.match(game, /activateDungeonWave\(1\)/, 'water chamber completion must wake the second encounter');
 assert.match(game, /activateDungeonWave\(2\)/, 'furnace completion must wake the third encounter');
-assert.match(game, /state\.health=clamp\(state\.health\+18/, 'relic pickup must restore the player');
+assert.match(game, /state\.health=clamp\(state\.health\+state\.upgrades\.relicHeal/, 'relic pickup must restore the player using its reward-scaled value');
 assert.match(game, /THREE\.DynamicDrawUsage/, 'particle buffers should update on the GPU');
 assert.match(game, /shadowMap\.enabled=true/, 'real-time shadows should be enabled');
 for (const asset of ['vault-stone.jpg', 'vault-floor.jpg', 'elemental-mural.jpg']) {
